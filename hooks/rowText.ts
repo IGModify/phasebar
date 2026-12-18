@@ -1,57 +1,53 @@
 import type { AgentRow, Task } from '../types'
 import { agentsPart, counterText, statusParts, statusText } from './bridge'
 import { clean, formatDuration } from './format'
+import { displayWidth, worstElapsed, worstWord } from './i18n'
+import type { Lang } from './i18n'
 
 // Text parts of the compact row, kept apart from the JSX so they stay pure and easy to preview.
 
 /** The accessible label of the bar: the counter, then what is happening (the counter is not written in the row). */
-export function rowLabel(task: Task, agents: AgentRow[], activity: string | null): string {
+export function rowLabel(task: Task, agents: AgentRow[], activity: string | null, lang: Lang = 'en'): string {
   const parts: string[] = []
   if (task.status === 'noPlan') {
     if (activity !== null) parts.push(clean(activity))
   } else {
-    parts.push(counterText(task))
-    const status = statusText(task)
+    parts.push(counterText(task, lang))
+    const status = statusText(task, lang)
     if (status !== '') parts.push(clean(status))
   }
-  const running = agentsPart(agents)
+  const running = agentsPart(agents, lang)
   if (running !== '') parts.push(running)
 
   return parts.join(' · ')
 }
 
-export function elapsedText(task: Task, now: number): string {
-  return formatDuration((task.endedAt ?? now) - task.startedAt)
+export function elapsedText(task: Task, now: number, lang: Lang = 'en'): string {
+  return formatDuration((task.endedAt ?? now) - task.startedAt, lang)
 }
 
 export type RowParts = {
-  /** Status word, never cut ("Sıra sende ·", "Hata ·", "Girdi bekliyor"). Empty while running and without a plan. */
+  /** Status word, never cut ("Your turn ·", "Error ·", "Waiting for input"). Empty while running and without a plan. */
   fixed: string
   /** Step title, or the activity line without a plan: the only text that may be cut. */
   title: string
-  /** "2 ajan (Edit)" or empty; shown only when the row has room for it (see `showAgents`). */
+  /** "2 agents (Edit)" or empty; shown only when the row has room for it (see `showAgents`). */
   agents: string
 }
 
-export function rowParts(task: Task, agents: AgentRow[], activity: string | null): RowParts {
-  const running = agentsPart(agents)
+export function rowParts(task: Task, agents: AgentRow[], activity: string | null, lang: Lang = 'en'): RowParts {
+  const running = agentsPart(agents, lang)
   if (task.status === 'noPlan') return { fixed: '', title: activity === null ? '' : clean(activity), agents: running }
-  const status = statusParts(task)
-  // Done writes nothing: the ✓ and the full green bar say it (the alt and summaryLine still say "Bitti").
+  const status = statusParts(task, lang)
+  // Done writes nothing: the ✓ and the full green bar say it (the alt and summaryLine still say "Done").
   if (task.status === 'done') return { fixed: '', title: '', agents: running }
 
   return { fixed: status.word, title: clean(status.title), agents: running }
 }
 
-/** The longest status word any state shows; the shape rules reserve room for it in every state. */
-export const WORST_WORD = 'Girdi bekliyor'
-
-/** Longest elapsed text the row reserves room for. */
-export const WORST_ELAPSED = '00 dk 00 sn'
-
-/** Rough text width in px for the 14px system-ui medium face; deliberately a little generous. */
+/** Rough text width in px for the 14px system-ui medium face; deliberately a little generous. East Asian wide characters count double. */
 export function estimateWidth(text: string): number {
-  return Math.ceil(text.length * 8.4) + 6
+  return Math.ceil(displayWidth(text) * 8.4) + 6
 }
 
 export const MIN_BAR_WIDTH = 120
@@ -79,10 +75,13 @@ export type RowLayout = {
  * longest status word, a title at its cap and a minimum step title; the bar takes its share of the
  * width (at most what is left); the agents suffix appears only if it still fits.
  */
-export function rowLayout(task: Task, parts: RowParts, now: number, rowWidth: number, taskTitle: string): RowLayout {
+export function rowLayout(task: Task, parts: RowParts, now: number, rowWidth: number, taskTitle: string, lang: Lang = 'en'): RowLayout {
   void now
   void task
-  const used = (titleWidth: number): number => DOT + titleWidth + estimateWidth(WORST_WORD) + MIN_STEP_TITLE + estimateWidth(WORST_ELAPSED) + BUTTONS + GAP * 5
+  // The longest status word and elapsed text of the language: the shape rules reserve room for them in every state.
+  const wordWidth = estimateWidth(worstWord(lang))
+  const elapsedWidth = estimateWidth(worstElapsed(lang))
+  const used = (titleWidth: number): number => DOT + titleWidth + wordWidth + MIN_STEP_TITLE + elapsedWidth + BUTTONS + GAP * 5
   // The room for the title is always its cap, whatever the title says: the activity strip ("Oturum")
   // becomes the bar of a plan with another title, and the outer box (bar width, one or two lines)
   // must not change when it does. Children of the one-line row: dot, title, bar, status word, step, tail: five gaps.

@@ -1,5 +1,6 @@
 {
   "name": "phasebar",
+  "description": "phasebar: a phased progress bar above the Claude Code prompt for plans and subagents.",
   "owner": {
     "name": "IGModify"
   },

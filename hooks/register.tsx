@@ -3,14 +3,16 @@ import type { EngineInterface, Register, RenderElement, RenderInput, Timer } fro
 
 import type { AgentRow, EarlyReport, Task } from '../types'
 import { loadOverride, parseStored, persist, report, safely, saveOverride, summaryLine, toolLabel } from './bridge'
+import { MESSAGES } from './i18n'
 import { checkModelAction, checkModelPlan, progress, reduce } from './engine'
 import type { CoreEvent, CoreState } from './engine'
 import { parsePlan } from './plan'
 import { RULE_TEXT, SECTION_ID, TOOL_DESCRIPTION, TOOL_FULL_NAME, TOOL_NAME, TOOL_SCHEMA, parseReport } from './report'
 import { expandedView, terminalExpandedView } from './expanded'
 import { compactRow } from './row'
-import { COMMANDS, COMMAND_TEXT, effectiveReporting, readSettings } from './settings'
+import { commandList, effectiveReporting, readSettings } from './settings'
 import type { Settings } from './settings'
+import type { Lang } from './i18n'
 import { terminalRow } from './terminalRow'
 
 const taskRef = { plugin: 'phasebar', key: 'task' } as const
@@ -327,13 +329,13 @@ async function runReportTool($: EngineInterface, input: unknown): Promise<string
 
 /** /phasebar: hides or shows the bar; says so when there is no bar to show. */
 async function runProgress($: EngineInterface): Promise<string> {
-  let text: string = COMMAND_TEXT.nothing
+  let text: string = MESSAGES[settings.lang].reply.nothing
   await enqueue(async () => {
     const core = await readCore($)
     if (core.task === null && core.activity === null) return
     const hidden = await read($, isHidden)
     await update($, isHidden, () => !hidden)
-    text = hidden ? COMMAND_TEXT.shown : COMMAND_TEXT.hidden
+    text = hidden ? MESSAGES[settings.lang].reply.shown : MESSAGES[settings.lang].reply.hidden
   })
 
   return text
@@ -346,7 +348,7 @@ async function runClear($: EngineInterface): Promise<string> {
   stopTick()
   stopMotion()
 
-  return COMMAND_TEXT.cleared
+  return MESSAGES[settings.lang].reply.cleared
 }
 
 /** /phasebar-report: flips the effective reporting value for this session and keeps it for a resume. */
@@ -359,7 +361,7 @@ async function runReport($: EngineInterface): Promise<string> {
   })
   await safely($, 'reporting tool', () => syncReportTool($))
 
-  return on ? COMMAND_TEXT.reportOn : COMMAND_TEXT.reportOff
+  return on ? MESSAGES[settings.lang].reply.reportOn : MESSAGES[settings.lang].reply.reportOff
 }
 
 export const register: Register = (on, options) => {
@@ -410,7 +412,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     const ran = await next(e)
     await safely($, 'command.register', async () => {
-      for (const command of COMMANDS) await $.command.register({ name: command.name, description: command.description })
+      for (const command of commandList(settings.lang)) await $.command.register({ name: command.name, description: command.description })
     })
     await safely($, 'reporting', async () => {
       // A resumed session keeps its /phasebar-report choice; the atom already holds it after a hot reload.
@@ -566,14 +568,14 @@ export const register: Register = (on, options) => {
         }
       } else {
         const held = await readAtoms($)
-        // showAgents off: no agent row, no step-row agent info, no "N ajan" suffix, on any surface.
+        // showAgents off: no agent row, no step-row agent info, no "N agents" suffix, on any surface.
         const core = settings.showAgents ? held : { ...held, agents: [] }
         if (e.surface === 'desktop') {
           row = await desktopRow($, e, core)
         } else if (e.surface === 'terminal') {
           row = await terminalBandRow($, e, core)
         } else {
-          const line = summaryLine(core)
+          const line = summaryLine(core, settings.lang)
           if (line !== null) {
             const { Text } = $.ui.resolve(e)
             row = <Text>{line}</Text>
@@ -593,12 +595,12 @@ export const register: Register = (on, options) => {
 }
 
 /** Without a plan the row shows the activity strip, but only while there is an activity to show. */
-function rowTask(core: CoreState, now: number): Task | null {
+function rowTask(core: CoreState, now: number, lang: Lang): Task | null {
   return (
     core.task ??
     (core.activity === null
       ? null
-      : { id: 'activity', title: 'Oturum', phases: [], status: 'noPlan', startedAt: core.lastEventAt > 0 ? core.lastEventAt : now })
+      : { id: 'activity', title: MESSAGES[lang].session, phases: [], status: 'noPlan', startedAt: core.lastEventAt > 0 ? core.lastEventAt : now })
   )
 }
 
@@ -608,7 +610,7 @@ async function terminalBandRow(
   core: CoreState,
 ): Promise<RenderElement | null> {
   const now = await $.clock.now()
-  const task = rowTask(core, now)
+  const task = rowTask(core, now, settings.lang)
   if (task === null) return null
   const expanded = await read($, isExpanded)
   // The terminal is the only surface that animates from here: mark it mounted and start or stop the frame timer.
@@ -625,6 +627,7 @@ async function terminalBandRow(
     activity: core.activity,
     collapsed: !expanded,
     expanded,
+    lang: settings.lang,
     ...(frame === undefined ? {} : { frame }),
     onCollapse: () => {
       void safely($, 'collapse', async () => {
@@ -647,7 +650,7 @@ async function terminalBandRow(
           {'─'.repeat(columns)}
         </Text>
       </Box>
-      {terminalExpandedView(el, task, core.agents, { now })}
+      {terminalExpandedView(el, task, core.agents, { now, lang: settings.lang })}
     </Box>
   )
 }
@@ -658,7 +661,7 @@ async function desktopRow(
   core: CoreState,
 ): Promise<RenderElement | null> {
   const now = await $.clock.now()
-  const task = rowTask(core, now)
+  const task = rowTask(core, now, settings.lang)
   if (task === null) return null
   const expanded = await read($, isExpanded)
   const columns = e.props.bodyColumns
@@ -674,6 +677,7 @@ async function desktopRow(
     activity: core.activity,
     collapsed: !expanded,
     expanded,
+    lang: settings.lang,
     onCollapse: () => {
       void safely($, 'collapse', async () => {
         await update($, isExpanded, current => !current)
@@ -693,7 +697,7 @@ async function desktopRow(
     <Box key="progress-block" flexDirection="column" gap="xs">
       {compact}
       <Box key="divider" flexDirection="column" borderStyle="single" borderDimColor paddingLeft={1} paddingRight={1}>
-        {expandedView(el, task, core.agents, { now, theme: 'auto' })}
+        {expandedView(el, task, core.agents, { now, theme: 'auto', lang: settings.lang })}
       </Box>
     </Box>
   )

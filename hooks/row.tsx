@@ -5,6 +5,8 @@ import { barSvg, statusDotSvg, STATUS_DOT_SIZE } from './barSvg'
 import type { BarTheme } from './barSvg'
 import { counterText } from './bridge'
 import { shortTitle } from './format'
+import type { Lang } from './i18n'
+import { MESSAGES } from './i18n'
 import { elapsedText, rowLabel, rowLayout, rowParts } from './rowText'
 
 // Compact row of the desktop surface: dot · title · phased bar · label · elapsed · buttons.
@@ -24,9 +26,34 @@ export type RowOptions = {
   collapsed: boolean
   /** The expanded view is open: it lists the agents, so the row leaves its agents suffix out. */
   expanded?: boolean
+  /** Language of the texts; English when left out. */
+  lang?: Lang
   /** Button handlers; no-ops until the UI is wired up. */
   onCollapse?: () => void
   onClose?: () => void
+}
+
+/** What the status dot says to a screen reader. */
+function dotAlt(task: Task, lang: Lang): string {
+  const words = MESSAGES[lang]
+  switch (task.status) {
+    case 'noPlan':
+      return words.session
+    case 'running':
+      return words.markAlt.active
+    case 'stalled':
+      return words.stalled
+    case 'awaitingInput':
+      return words.awaitingInput
+    case 'error':
+      return words.error
+    case 'yourTurn':
+      return words.yourTurn
+    case 'paused':
+      return words.paused
+    case 'done':
+      return words.done
+  }
 }
 
 function noop(): void {
@@ -37,17 +64,18 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
   const { Box, Text, Button, Svg } = el
   const onCollapse = opts.onCollapse ?? noop
   const onClose = opts.onClose ?? noop
+  const lang = opts.lang ?? 'en'
   const title = shortTitle(task.title)
-  const shown = rowParts(task, agents, opts.activity)
+  const shown = rowParts(task, agents, opts.activity, lang)
   const parts = opts.expanded === true ? { ...shown, agents: '' } : shown
-  const layout = rowLayout(task, parts, opts.now, opts.rowWidth, title)
-  const alt = rowLabel(task, agents, opts.activity)
-  const bar = barSvg(task, { width: layout.barWidth, theme: opts.theme, shimmer: opts.shimmer, now: opts.now, ...(task.status === 'noPlan' ? {} : { title: counterText(task) }) })
+  const layout = rowLayout(task, parts, opts.now, opts.rowWidth, title, lang)
+  const alt = rowLabel(task, agents, opts.activity, lang)
+  const bar = barSvg(task, { width: layout.barWidth, theme: opts.theme, shimmer: opts.shimmer, now: opts.now, lang, ...(task.status === 'noPlan' ? {} : { title: counterText(task, lang) }) })
   const dot = statusDotSvg(task, { theme: opts.theme, now: opts.now })
 
   const dotEl = (
     <Box flexShrink={0}>
-      <Svg isInteractive source={dot} alt={task.status} width={STATUS_DOT_SIZE} height={STATUS_DOT_SIZE} />
+      <Svg isInteractive source={dot} alt={dotAlt(task, lang)} width={STATUS_DOT_SIZE} height={STATUS_DOT_SIZE} />
     </Box>
   )
   // Box sizes are cells on the desktop, so no Box gets a numeric width: only flex rules decide.
@@ -60,7 +88,7 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
   )
   const barEl = (
     <Box flexShrink={0}>
-      <Svg isInteractive source={bar} alt={alt || counterText(task)} width={layout.barWidth} height={12} />
+      <Svg isInteractive source={bar} alt={alt || counterText(task, lang)} width={layout.barWidth} height={12} />
     </Box>
   )
   // Direct children of the row: counter and state word never shrink, only the step title is cut.
@@ -92,7 +120,7 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
   const tail = (
     <Box key="tail" flexDirection="row" alignItems="center" gap="sm" flexShrink={0}>
       <Text tabular dimColor>
-        {elapsedText(task, opts.now)}
+        {elapsedText(task, opts.now, lang)}
       </Text>
       <Button key="collapse" label={opts.collapsed ? '▸' : '▾'} plain dimColor onPress={onCollapse} />
       <Button key="close" label="✕" plain dimColor onPress={onClose} />

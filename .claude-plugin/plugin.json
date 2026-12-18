@@ -1,6 +1,6 @@
 {
   "name": "phasebar",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Phased progress bar above the prompt for plans and subagents.",
   "author": {
     "name": "IGModify"
@@ -8,30 +8,49 @@
   "license": "MIT",
   "repository": "https://github.com/IGModify/phasebar",
   "homepage": "https://github.com/IGModify/phasebar",
+  "icon": "./.claude-plugin/icon.png",
   "types": "./types/index.d.ts",
   "userConfig": {
+    "language": {
+      "type": "string",
+      "title": "Language",
+      "description": "Language of the bar, the status texts and the slash commands: en, tr, es, zh, ja, de, ru, fr, pt or ko. An unknown value falls back to en.",
+      "default": "en",
+      "options": [
+        "en",
+        "tr",
+        "es",
+        "zh",
+        "ja",
+        "de",
+        "ru",
+        "fr",
+        "pt",
+        "ko"
+      ]
+    },
     "reporting": {
       "type": "boolean",
       "title": "Model reporting (layer 2)",
-      "description": "Modelin planını ve adımlarını raporlamasını açar (katman 2). İş başına yaklaşık %1–3 token harcar. /phasebar-report ile oturum için değiştirilir.",
+      "description": "Lets the model report its plan and steps (layer 2). Costs about 1–3% of tokens per task. /phasebar-report changes it for the current session.",
       "default": false
     },
     "shimmer": {
       "type": "boolean",
       "title": "Shimmer",
-      "description": "Aktif segmentteki parıltı animasyonu. Sistemde \"Reduce motion\" açıksa kapalı kalır.",
+      "description": "Shimmer animation on the active segment. Stays off when the system has \"Reduce motion\" on.",
       "default": true
     },
     "showAgents": {
       "type": "boolean",
       "title": "Show subagent rows",
-      "description": "Alt ajan satırlarını, adım satırlarındaki ajan bilgisini ve \"N ajan\" yazısını gösterir.",
+      "description": "Shows subagent rows, the agent info on step rows and the \"N agents\" text.",
       "default": true
     },
     "doneSeconds": {
       "type": "number",
       "title": "Keep finished bar (seconds)",
-      "description": "Biten çubuğun ekranda kalma süresi (sn, 0–86400). 0 = yeni mesaja kadar.",
+      "description": "How long the finished bar stays on screen (seconds, 0–86400). 0 = until the next message.",
       "default": 60,
       "min": 0,
       "max": 86400
@@ -39,7 +58,7 @@
     "stallSeconds": {
       "type": "number",
       "title": "Stall threshold (seconds)",
-      "description": "Kaç sn sessizlikten sonra \"bekliyor\" görünür (en az 10; son aşamada en çok 30 sn).",
+      "description": "Seconds of silence before \"waiting\" appears (at least 10; at most 30 in the last phase).",
       "default": 60,
       "min": 10,
       "max": 86400

@@ -1,3 +1,6 @@
+import { MESSAGES } from './i18n'
+import type { Lang } from './i18n'
+
 // Pure text helpers shared by the bar drawing and the compact row.
 
 // Control characters (C0, DEL, C1) are never shown.
@@ -19,16 +22,17 @@ export function escapeXml(text: string): string {
     .replace(/'/g, '&#39;')
 }
 
-/** "12 sn", "4 dk 12 sn", "1 sa 5 dk". */
-export function formatDuration(ms: number): string {
+/** "12 s", "4 min 12 s", "1 h 5 min" (the units follow `lang`). */
+export function formatDuration(ms: number, lang: Lang = 'en'): string {
   const total = Math.max(Math.floor(ms / 1000), 0)
   const hours = Math.floor(total / 3600)
   const minutes = Math.floor((total % 3600) / 60)
   const seconds = total % 60
-  if (hours > 0) return `${hours} sa ${minutes} dk`
-  if (minutes > 0) return `${minutes} dk ${seconds} sn`
+  const words = MESSAGES[lang]
+  if (hours > 0) return words.hoursMinutes(String(hours), String(minutes))
+  if (minutes > 0) return words.minutesSeconds(String(minutes), String(seconds))
 
-  return `${seconds} sn`
+  return words.seconds(String(seconds))
 }
 
 /** At most `max` words of a title, with an ellipsis when cut. */

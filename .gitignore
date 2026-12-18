@@ -1,1 +1,7 @@
-hooks/plan.test.ts
+# Development files: kept locally, not shipped to people who install the mod.
+hooks/*.test.ts
+hooks/fixtures.ts
+hooks/COVERAGE.md
+scripts/
+tsconfig.json
+assets/preview.html

@@ -2,6 +2,8 @@ import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { AgentRow, Task } from '../types'
 import type { BarTheme } from './barSvg'
+import { MESSAGES } from './i18n'
+import type { Lang } from './i18n'
 import { agentRows, phaseSummaries } from './expandedData'
 import type { AgentLine, MarkKind, PhaseLine, StepLine } from './expandedData'
 import { MARK_SIZE, markSvg, plusSvg } from './markSvg'
@@ -10,7 +12,7 @@ import type { BarColor } from './terminalBar'
 // Expanded view under the compact row: the phase list (only the active phase open) and the
 // agent rows. Pure: it only builds elements from the table it is given (no `$`, no I/O).
 // Desktop: Box sizes are cells, so no Box gets a numeric width; only flex rules decide. Fixed
-// texts (counts, durations, ↻N, "revizyonda çıkarıldı") never shrink; only titles are cut.
+// texts (counts, durations, ↻N, "removed in revision") never shrink; only titles are cut.
 
 export type ExpandedDesktopElements = Pick<ElementTable<'desktop'>, 'Box' | 'Text' | 'Svg'>
 export type ExpandedTerminalElements = Pick<ElementTable<'terminal'>, 'Box' | 'Text'>
@@ -19,10 +21,14 @@ export type ExpandedOptions = {
   now: number
   /** The theme the SVG marks draw in; the desktop gives no theme to a render, so use 'auto'. */
   theme: BarTheme
+  /** Language of the texts; English when left out. */
+  lang?: Lang
 }
 
 export type TerminalExpandedOptions = {
   now: number
+  /** Language of the texts; English when left out. */
+  lang?: Lang
 }
 
 const INDENT = 2
@@ -32,22 +38,16 @@ function listedStepIds(phases: PhaseLine[]): Set<string> {
   return new Set(phases.flatMap(phase => phase.steps.map(step => step.id)))
 }
 
-const MARK_ALT: Record<MarkKind, string> = {
-  done: 'bitti',
-  active: 'çalışıyor',
-  pending: 'bekliyor',
-  error: 'hata',
-  stopped: 'durduruldu',
-}
-
 export function expandedView(el: ExpandedDesktopElements, task: Task, agents: AgentRow[], opts: ExpandedOptions): RenderElement {
   const { Box, Text, Svg } = el
-  const phases = phaseSummaries(task, opts.now, agents)
-  const list = agentRows(agents, opts.now, listedStepIds(phases))
+  const lang = opts.lang ?? 'en'
+  const words = MESSAGES[lang]
+  const phases = phaseSummaries(task, opts.now, agents, lang)
+  const list = agentRows(agents, opts.now, listedStepIds(phases), lang)
 
   const markEl = (key: string, kind: MarkKind, faded: boolean, id: string): RenderElement => (
     <Box key={key} flexShrink={0}>
-      <Svg source={markSvg(kind, { theme: opts.theme, idPrefix: id, faded })} alt={MARK_ALT[kind]} width={MARK_SIZE} height={MARK_SIZE} />
+      <Svg source={markSvg(kind, { theme: opts.theme, idPrefix: id, faded })} alt={words.markAlt[kind]} width={MARK_SIZE} height={MARK_SIZE} />
     </Box>
   )
   const fixed = (key: string, text: string, dim: boolean): RenderElement | null =>
@@ -84,7 +84,7 @@ export function expandedView(el: ExpandedDesktopElements, task: Task, agents: Ag
       </Box>
       {step.added ? (
         <Box key="added" flexShrink={0}>
-          <Svg source={plusSvg({ theme: opts.theme, idPrefix: `pl${id.replace('-', 'x')}` })} alt="revizyonda eklendi" width={MARK_SIZE} height={MARK_SIZE} />
+          <Svg source={plusSvg({ theme: opts.theme, idPrefix: `pl${id.replace('-', 'x')}` })} alt={words.addedAlt} width={MARK_SIZE} height={MARK_SIZE} />
         </Box>
       ) : null}
       {fixed('retry', step.retry, false)}
@@ -140,8 +140,9 @@ const TERM_MARKS: Record<MarkKind, TermMark> = {
 
 export function terminalExpandedView(el: ExpandedTerminalElements, task: Task, agents: AgentRow[], opts: TerminalExpandedOptions): RenderElement {
   const { Box, Text } = el
-  const phases = phaseSummaries(task, opts.now, agents)
-  const list = agentRows(agents, opts.now, listedStepIds(phases))
+  const lang = opts.lang ?? 'en'
+  const phases = phaseSummaries(task, opts.now, agents, lang)
+  const list = agentRows(agents, opts.now, listedStepIds(phases), lang)
 
   const markEl = (kind: MarkKind, dim: boolean): RenderElement => (
     <Box key="mark" flexShrink={0}>

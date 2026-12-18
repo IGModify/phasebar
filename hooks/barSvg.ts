@@ -1,6 +1,8 @@
 import type { Step, Task } from '../types'
 import { activeStep, nextOpenStep, stepDurationMs } from './engine'
 import { escapeXml, formatDuration } from './format'
+import { MESSAGES } from './i18n'
+import type { Lang } from './i18n'
 
 // Pure drawing of the phased bar as one SVG document (no scripts; CSS animation and <title> only).
 // One capsule per phase, width proportional to its step count, 2 px gaps; steps are dots.
@@ -18,6 +20,8 @@ export type BarOptions = {
   idPrefix?: string
   /** Root-level tooltip (the counter): shown over the bar outside a step dot. */
   title?: string
+  /** Language of the step tooltips; English when left out. */
+  lang?: Lang
 }
 
 export const BAR_HEIGHT = 12
@@ -94,11 +98,11 @@ function vars(palette: Palette): string {
   return `--tr:${palette.track};--pe:${palette.pending};--ac:${palette.accent};--on:${palette.on};--am:${palette.amber};--rd:${palette.red};--gn:${palette.green};--gy:${palette.gray}`
 }
 
-function stepTitle(step: Step, now: number): string {
+function stepTitle(step: Step, now: number, lang: Lang): string {
   const parts = [escapeXml(step.title)]
-  if (step.removedInRevision === true) parts.push('revizyonda çıkarıldı')
+  if (step.removedInRevision === true) parts.push(MESSAGES[lang].removedInRevision)
   const duration = stepDurationMs(step, now)
-  if (duration > 0) parts.push(formatDuration(duration))
+  if (duration > 0) parts.push(formatDuration(duration, lang))
   if ((step.attempts ?? 0) > 1) parts.push(`↻${step.attempts}`)
 
   return parts.join(' · ')
@@ -274,7 +278,7 @@ export function barSvg(task: Task, opts: BarOptions): string {
         dot = `<circle class="n" cx="${cx}" cy="${cy}" r="1.8"/>`
       }
       const hit = `<circle fill="#000" fill-opacity="0" cx="${cx}" cy="${cy}" r="${fmt(Math.min(6, slot / 2))}"/>`
-      body += `<g><title>${stepTitle(step, opts.now)}</title>${dot}${hit}</g>`
+      body += `<g><title>${stepTitle(step, opts.now, opts.lang ?? 'en')}</title>${dot}${hit}</g>`
     })
   })
   if (paused) body = `<g opacity=".55">${body}</g>`

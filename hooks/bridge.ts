@@ -1,8 +1,10 @@
 import type { EngineInterface } from 'claude-code'
 
-import type { AgentRow, Task, TaskStatus } from '../types'
+import type { AgentRow, Task } from '../types'
 import { activeStep, nextOpenStep, progress } from './engine'
 import type { CoreState } from './engine'
+import { MESSAGES } from './i18n'
+import type { Lang } from './i18n'
 
 // Helpers between the hooks (register.tsx) and the pure engine. Nothing here denies or rewrites
 // an event; failures are reported through `report` and never thrown out of a hook.
@@ -143,44 +145,35 @@ export async function saveOverride($: EngineInterface, sessionId: string, value:
   await $.store.set('reportingOverrides', Object.fromEntries(entries.slice(-SESSION_CAP)))
 }
 
-const STATUS_LABELS: Record<Exclude<TaskStatus, 'noPlan'>, string> = {
-  running: 'Çalışıyor',
-  stalled: 'bekliyor',
-  awaitingInput: 'Girdi bekliyor',
-  error: 'Hata',
-  yourTurn: 'Sıra sende',
-  paused: 'Durduruldu',
-  done: 'Bitti',
-}
-
-export function agentsPart(agents: AgentRow[]): string {
+export function agentsPart(agents: AgentRow[], lang: Lang = 'en'): string {
   const running = agents.filter(agent => agent.status === 'running')
   if (running.length === 0) return ''
   const withTool = running.find(agent => agent.currentTool !== undefined)
   const tool = withTool?.currentTool !== undefined ? ` (${withTool.currentTool})` : ''
 
-  return `${running.length} ajan${tool}`
+  return `${MESSAGES[lang].agents(running.length)}${tool}`
 }
 
 /**
- * "Aşama x/y · a/b adım bitti": x = phase of the active step, else of the next open step (the last
+ * "Phase x/y · a/b steps done": x = phase of the active step, else of the next open step (the last
  * phase when done); a/b = done steps / all steps, the exact fill ratio.
  */
-export function counterText(task: Task): string {
+export function counterText(task: Task, lang: Lang = 'en'): string {
   const p = progress(task)
 
-  return `Aşama ${p.phaseIndex}/${p.phaseCount} · ${p.doneSteps}/${p.totalSteps} adım bitti`
+  return MESSAGES[lang].counter(p.phaseIndex, p.phaseCount, p.doneSteps, p.totalSteps)
 }
 
 export type StatusParts = {
-  /** Fixed words that must never be cut ("Sıra sende ·", "Hata ·", "Girdi bekliyor"). */
+  /** Fixed words that must never be cut ("Your turn ·", "Error ·", "Waiting for input"). */
   word: string
   /** A step title (or nothing): the only part that may be cut with an ellipsis. */
   title: string
 }
 
 /** The status text of the row, in two parts. The counter is not part of it (see `counterText`). */
-export function statusParts(task: Task): StatusParts {
+export function statusParts(task: Task, lang: Lang = 'en'): StatusParts {
+  const words = MESSAGES[lang]
   switch (task.status) {
     case 'noPlan':
       return { word: '', title: '' }
@@ -189,41 +182,45 @@ export function statusParts(task: Task): StatusParts {
     case 'stalled': {
       const title = activeStep(task)?.title ?? ''
 
-      return { word: title === '' ? 'bekliyor' : 'bekliyor ·', title }
+      return { word: title === '' ? words.stalled : `${words.stalled} ·`, title }
     }
     case 'yourTurn': {
       const next = nextOpenStep(task)
 
-      return next === null ? { word: 'Sıra sende', title: '' } : { word: 'Sıra sende ·', title: next.title }
+      return next === null ? { word: words.yourTurn, title: '' } : { word: `${words.yourTurn} ·`, title: next.title }
     }
     case 'error': {
       const failed = task.phases.flatMap(phase => phase.steps).find(step => step.status === 'error')
 
-      return failed === undefined ? { word: 'Hata', title: '' } : { word: 'Hata ·', title: failed.title }
+      return failed === undefined ? { word: words.error, title: '' } : { word: `${words.error} ·`, title: failed.title }
     }
-    default:
-      return { word: STATUS_LABELS[task.status], title: '' }
+    case 'awaitingInput':
+      return { word: words.awaitingInput, title: '' }
+    case 'paused':
+      return { word: words.paused, title: '' }
+    case 'done':
+      return { word: words.done, title: '' }
   }
 }
 
 /** What follows the bar: the active step while running, otherwise the status word (+ step). */
-export function statusText(task: Task): string {
-  const parts = statusParts(task)
+export function statusText(task: Task, lang: Lang = 'en'): string {
+  const parts = statusParts(task, lang)
 
   return [parts.word, parts.title].filter(part => part !== '').join(' ')
 }
 
 /** Temporary one-line display (vscode, mobile); null when there is nothing to show. */
-export function summaryLine(core: CoreState): string | null {
+export function summaryLine(core: CoreState, lang: Lang = 'en'): string | null {
   const parts: string[] = []
   const task: Task | null = core.task
   if (task !== null && task.status !== 'noPlan') {
-    const status = statusText(task)
+    const status = statusText(task, lang)
     if (status !== '') parts.push(status)
   } else if (core.activity !== null) {
     parts.push(core.activity)
   }
-  const agents = agentsPart(core.agents)
+  const agents = agentsPart(core.agents, lang)
   if (agents !== '') parts.push(agents)
 
   return parts.length === 0 ? null : parts.join(' · ')

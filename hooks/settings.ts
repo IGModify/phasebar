@@ -2,7 +2,12 @@
 // `readSettings` once per load; the engine reloads the module (so `register` runs again with the
 // new `options`) whenever a userConfig field changes in /config.
 
+import { MESSAGES, resolveLang } from './i18n'
+import type { Lang } from './i18n'
+
 export type Settings = {
+  /** Language of every person-facing text (see i18n.ts); an unknown value is English. */
+  lang: Lang
   /** Layer 2 (model reporting) as configured; the session override of /phasebar-report wins over it. */
   reporting: boolean
   shimmer: boolean
@@ -32,6 +37,7 @@ export function readSettings(options: Readonly<Record<string, unknown>>): Settin
   const stallSeconds = whole(options['stallSeconds'], DEFAULT_STALL_SECONDS, MIN_STALL_SECONDS, MAX_SECONDS)
 
   return {
+    lang: resolveLang(options['language']),
     reporting: options['reporting'] === true,
     shimmer: options['shimmer'] !== false,
     showAgents: options['showAgents'] !== false,
@@ -46,17 +52,13 @@ export function effectiveReporting(setting: boolean, override: boolean | null): 
   return override ?? setting
 }
 
-export const COMMAND_TEXT = {
-  hidden: 'İlerleme çubuğu gizlendi.',
-  shown: 'İlerleme çubuğu gösteriliyor.',
-  nothing: 'Gösterilecek bir çubuk yok.',
-  cleared: 'Çubuk kaldırıldı.',
-  reportOn: 'Raporlama bu oturum için açık (katman 2, iş başına ~%1–3 token).',
-  reportOff: 'Raporlama bu oturum için kapalı.',
-} as const
+/** The slash commands the mod registers, with their descriptions in `lang`. */
+export function commandList(lang: Lang): { name: string; description: string }[] {
+  const text = MESSAGES[lang].describe
 
-export const COMMANDS = [
-  { name: 'phasebar', description: 'İlerleme çubuğunu gizler ya da gösterir.' },
-  { name: 'phasebar-clear', description: 'İlerleme çubuğunu ve alt ajan satırlarını kaldırır.' },
-  { name: 'phasebar-report', description: 'Modelin ilerleme raporlamasını (katman 2) bu oturum için açar ya da kapatır.' },
-] as const
+  return [
+    { name: 'phasebar', description: text.phasebar },
+    { name: 'phasebar-clear', description: text.clear },
+    { name: 'phasebar-report', description: text.report },
+  ]
+}

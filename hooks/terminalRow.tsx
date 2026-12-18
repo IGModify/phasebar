@@ -2,7 +2,9 @@ import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { AgentRow, Task } from '../types'
 import { clean, shortTitle } from './format'
-import { WORST_ELAPSED, WORST_WORD, elapsedText, rowParts } from './rowText'
+import { displayWidth, worstElapsed, worstWord } from './i18n'
+import type { Lang } from './i18n'
+import { elapsedText, rowParts } from './rowText'
 import { terminalBar } from './terminalBar'
 import type { BarColor, Segment } from './terminalBar'
 
@@ -20,6 +22,8 @@ export type TerminalRowOptions = {
   collapsed: boolean
   /** The expanded view is open: it lists the agents, so the row leaves its agents suffix out. */
   expanded?: boolean
+  /** Language of the texts; English when left out. */
+  lang?: Lang
   /** Shimmer frame counter; given only while the task runs and the shimmer is on. Never changes the layout. */
   frame?: number
   onCollapse?: () => void
@@ -47,8 +51,19 @@ function noop(): void {
   // Wired up by the caller.
 }
 
+/** At most `max` cells: wide characters count two; a cut text ends in an ellipsis. */
 function cut(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max - 1)}…`
+  if (displayWidth(text) <= max) return text
+  let kept = ''
+  let cells = 0
+  for (const char of text) {
+    const next = displayWidth(char)
+    if (cells + next > max - 1) break
+    kept += char
+    cells += next
+  }
+
+  return `${kept}…`
 }
 
 type Mark = { char: string; color?: BarColor; dim?: boolean }
@@ -77,19 +92,19 @@ function markOf(task: Task): Mark {
  * longest status word, a title at its cap and a minimum step title; the bar takes its share of
  * the width, at most what is left; the agents suffix appears only when it still fits.
  */
-export function terminalLayout(task: Task, columns: number, title: string, agentsText = ''): TerminalLayout {
+export function terminalLayout(task: Task, columns: number, title: string, agentsText = '', lang: Lang = 'en'): TerminalLayout {
   void task
-  const tail = WORST_ELAPSED.length + 4 // elapsed, two one-cell buttons and the gaps between them
+  const tail = displayWidth(worstElapsed(lang)) + 4 // elapsed, two one-cell buttons and the gaps between them
   // One line: mark, title, bar, status word, step, tail: five gaps.
-  const used = (titleCells: number): number => 1 + titleCells + WORST_WORD.length + MIN_STEP_CELLS + tail + GAP * 5
+  const used = (titleCells: number): number => 1 + titleCells + displayWidth(worstWord(lang)) + MIN_STEP_CELLS + tail + GAP * 5
   // The room for the title is always its cap, whatever the title says: the activity strip becomes the
   // bar of a plan with another title, and the outer box (bar width, one or two lines) must not change.
   const room = columns - used(TITLE_CELLS)
   const barWidth = Math.max(MIN_BAR_CELLS, Math.min(MAX_BAR_CELLS, Math.round(columns * BAR_SHARE), room))
   // The agents suffix only adds text at the end of the line, so it may use the room the real title leaves.
-  const roomForAgents = columns - used(Math.min(title.length, TITLE_CELLS))
+  const roomForAgents = columns - used(Math.min(displayWidth(title), TITLE_CELLS))
 
-  return { wide: room >= MIN_BAR_CELLS, barWidth, showAgents: agentsText !== '' && roomForAgents - barWidth >= agentsText.length + GAP }
+  return { wide: room >= MIN_BAR_CELLS, barWidth, showAgents: agentsText !== '' && roomForAgents - barWidth >= displayWidth(agentsText) + GAP }
 }
 
 export function terminalRow(el: TerminalElements, task: Task, agents: AgentRow[], opts: TerminalRowOptions): RenderElement {
@@ -97,10 +112,11 @@ export function terminalRow(el: TerminalElements, task: Task, agents: AgentRow[]
   const onCollapse = opts.onCollapse ?? noop
   const onClose = opts.onClose ?? noop
   const columns = opts.columns > 0 ? opts.columns : DEFAULT_COLUMNS
+  const lang = opts.lang ?? 'en'
   const title = cut(shortTitle(task.title), TITLE_CELLS)
-  const shown = rowParts(task, agents, opts.activity)
+  const shown = rowParts(task, agents, opts.activity, lang)
   const parts = opts.expanded === true ? { ...shown, agents: '' } : shown
-  const layout = terminalLayout(task, columns, title, parts.agents)
+  const layout = terminalLayout(task, columns, title, parts.agents, lang)
   const segments: Segment[] = terminalBar(task, { width: layout.barWidth, ...(opts.frame === undefined ? {} : { frame: opts.frame }) })
   const mark = markOf(task)
 
@@ -151,7 +167,7 @@ export function terminalRow(el: TerminalElements, task: Task, agents: AgentRow[]
   ) : null
   const tail = (
     <Box key="tail" flexDirection="row" gap={GAP} flexShrink={0}>
-      <Text dimColor>{elapsedText(task, opts.now)}</Text>
+      <Text dimColor>{elapsedText(task, opts.now, lang)}</Text>
       <Button key="collapse" label={opts.collapsed ? '▸' : '▾'} plain dimColor onPress={onCollapse} />
       <Button key="close" label="✕" plain dimColor onPress={onClose} />
     </Box>
