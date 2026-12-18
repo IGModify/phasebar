@@ -1,0 +1,230 @@
+import type { EngineInterface } from 'claude-code'
+
+import type { AgentRow, Task, TaskStatus } from '../types'
+import { activeStep, nextOpenStep, progress } from './engine'
+import type { CoreState } from './engine'
+
+// Helpers between the hooks (register.tsx) and the pure engine. Nothing here denies or rewrites
+// an event; failures are reported through `report` and never thrown out of a hook.
+
+export type ErrorRecord = { at: number; where: string; message: string }
+
+const ERROR_CAP = 50
+const SESSION_CAP = 20
+
+function messageOf(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error)
+
+  return text.replace(CONTROL, ' ').slice(0, 200)
+}
+
+// Control characters (C0, DEL, C1) are never shown.
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]+/g
+
+/** Error records are written one at a time: the list is read, appended to and written back, so two at once would lose one. */
+let recordQueue: Promise<unknown> = Promise.resolve()
+
+async function record($: EngineInterface, where: string, message: string): Promise<boolean> {
+  try {
+    const at = await $.clock.now()
+    const held = await $.store.get('errors')
+    const list: ErrorRecord[] = Array.isArray(held) ? (held as ErrorRecord[]) : []
+    const next: ErrorRecord[] = [...list, { at, where, message }].slice(-ERROR_CAP)
+    await $.store.set('errors', next)
+
+    return true
+  } catch (storeError) {
+    try {
+      $.ui.status(`phasebar: ${where}: ${message} (not saved: ${messageOf(storeError)})`.slice(0, 200))
+    } catch (statusError) {
+      // Nothing is left to report to; the hook must still return normally.
+      void statusError
+    }
+
+    return false
+  }
+}
+
+/**
+ * Records a failure: toast, then the `errors` list in the store (capped). Never throws: when a
+ * step of the reporting fails, the next one is tried, down to `$.ui.status`. Returns whether the
+ * error reached the store.
+ */
+export async function report($: EngineInterface, where: string, error: unknown): Promise<boolean> {
+  const message = messageOf(error)
+  try {
+    $.ui.toast(`phasebar: ${where}: ${message}`.slice(0, 160))
+  } catch (toastError) {
+    // The toast is only a convenience; the store record below is what matters.
+    void toastError
+  }
+  // `record` never rejects, so the queue never breaks.
+  const run = recordQueue.then(() => record($, where, message))
+  recordQueue = run
+
+  return run
+}
+
+/** Runs the mod's own work for a hook. A failure is reported, never rethrown. */
+export async function safely($: EngineInterface, where: string, work: () => Promise<void>): Promise<void> {
+  try {
+    await work()
+  } catch (error) {
+    await report($, where, error)
+  }
+}
+
+/** Short, safe label for a tool call: its name plus a hint (file name, first word of a command). */
+export function toolLabel(tool: string, hints: { filePath?: unknown; command?: unknown }): string {
+  let hint = ''
+  if (typeof hints.filePath === 'string' && hints.filePath !== '') {
+    hint = hints.filePath.split(/[\\/]/).filter(part => part !== '').pop() ?? ''
+  } else if (tool === 'Bash' && typeof hints.command === 'string') {
+    hint = hints.command.trim().split(/\s+/)[0] ?? ''
+  }
+  const label = `${tool} ${hint}`.replace(CONTROL, ' ').trim()
+
+  return label.length > 40 ? `${label.slice(0, 39)}…` : label
+}
+
+function isCoreShape(value: unknown): value is CoreState {
+  if (typeof value !== 'object' || value === null) return false
+  const rec = value as Record<string, unknown>
+  const task = rec['task']
+  const taskOk =
+    task === null || (typeof task === 'object' && task !== null && Array.isArray((task as Record<string, unknown>)['phases']))
+
+  return taskOk && Array.isArray(rec['agents']) && typeof rec['lastEventAt'] === 'number'
+}
+
+/** A CoreState read back from the store, or null when the value is missing or malformed. */
+export function parseStored(value: unknown): CoreState | null {
+  if (!isCoreShape(value)) return null
+  const rec = value as CoreState
+
+  return { task: rec.task, agents: rec.agents, lastEventAt: rec.lastEventAt, activity: typeof rec.activity === 'string' ? rec.activity : null }
+}
+
+/**
+ * Saves the state under `session:<id>` and keeps only the newest SESSION_CAP session keys
+ * (`sessionIndex`, oldest first). The index is written only when this session is not already last.
+ */
+export async function persist($: EngineInterface, sessionId: string, core: CoreState): Promise<void> {
+  const key = `session:${sessionId}`
+  const { earlyReports: _early, ...stored } = core
+  void _early
+  await $.store.set(key, stored)
+  const held = await $.store.get('sessionIndex')
+  const index: string[] = Array.isArray(held) ? held.filter((item): item is string => typeof item === 'string') : []
+  if (index[index.length - 1] === sessionId && index.length <= SESSION_CAP) return
+  const next = [...index.filter(item => item !== sessionId), sessionId]
+  const dropped = next.slice(0, Math.max(next.length - SESSION_CAP, 0))
+  for (const old of dropped) await $.store.delete(`session:${old}`)
+  await $.store.set('sessionIndex', next.slice(-SESSION_CAP))
+}
+
+/** The per-session /phasebar-report overrides: one record, session id -> on/off, capped like the sessions. */
+export async function loadOverride($: EngineInterface, sessionId: string): Promise<boolean | null> {
+  const held = await $.store.get('reportingOverrides')
+  if (typeof held !== 'object' || held === null) return null
+  const value: unknown = Reflect.get(held, sessionId)
+
+  return typeof value === 'boolean' ? value : null
+}
+
+export async function saveOverride($: EngineInterface, sessionId: string, value: boolean): Promise<void> {
+  const held = await $.store.get('reportingOverrides')
+  const entries: [string, boolean][] =
+    typeof held === 'object' && held !== null
+      ? Object.entries(held).filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean' && entry[0] !== sessionId)
+      : []
+  entries.push([sessionId, value])
+  await $.store.set('reportingOverrides', Object.fromEntries(entries.slice(-SESSION_CAP)))
+}
+
+const STATUS_LABELS: Record<Exclude<TaskStatus, 'noPlan'>, string> = {
+  running: 'Çalışıyor',
+  stalled: 'bekliyor',
+  awaitingInput: 'Girdi bekliyor',
+  error: 'Hata',
+  yourTurn: 'Sıra sende',
+  paused: 'Durduruldu',
+  done: 'Bitti',
+}
+
+export function agentsPart(agents: AgentRow[]): string {
+  const running = agents.filter(agent => agent.status === 'running')
+  if (running.length === 0) return ''
+  const withTool = running.find(agent => agent.currentTool !== undefined)
+  const tool = withTool?.currentTool !== undefined ? ` (${withTool.currentTool})` : ''
+
+  return `${running.length} ajan${tool}`
+}
+
+/**
+ * "Aşama x/y · a/b adım bitti": x = phase of the active step, else of the next open step (the last
+ * phase when done); a/b = done steps / all steps, the exact fill ratio.
+ */
+export function counterText(task: Task): string {
+  const p = progress(task)
+
+  return `Aşama ${p.phaseIndex}/${p.phaseCount} · ${p.doneSteps}/${p.totalSteps} adım bitti`
+}
+
+export type StatusParts = {
+  /** Fixed words that must never be cut ("Sıra sende ·", "Hata ·", "Girdi bekliyor"). */
+  word: string
+  /** A step title (or nothing): the only part that may be cut with an ellipsis. */
+  title: string
+}
+
+/** The status text of the row, in two parts. The counter is not part of it (see `counterText`). */
+export function statusParts(task: Task): StatusParts {
+  switch (task.status) {
+    case 'noPlan':
+      return { word: '', title: '' }
+    case 'running':
+      return { word: '', title: activeStep(task)?.title ?? '' }
+    case 'stalled': {
+      const title = activeStep(task)?.title ?? ''
+
+      return { word: title === '' ? 'bekliyor' : 'bekliyor ·', title }
+    }
+    case 'yourTurn': {
+      const next = nextOpenStep(task)
+
+      return next === null ? { word: 'Sıra sende', title: '' } : { word: 'Sıra sende ·', title: next.title }
+    }
+    case 'error': {
+      const failed = task.phases.flatMap(phase => phase.steps).find(step => step.status === 'error')
+
+      return failed === undefined ? { word: 'Hata', title: '' } : { word: 'Hata ·', title: failed.title }
+    }
+    default:
+      return { word: STATUS_LABELS[task.status], title: '' }
+  }
+}
+
+/** What follows the bar: the active step while running, otherwise the status word (+ step). */
+export function statusText(task: Task): string {
+  const parts = statusParts(task)
+
+  return [parts.word, parts.title].filter(part => part !== '').join(' ')
+}
+
+/** Temporary one-line display (vscode, mobile); null when there is nothing to show. */
+export function summaryLine(core: CoreState): string | null {
+  const parts: string[] = []
+  const task: Task | null = core.task
+  if (task !== null && task.status !== 'noPlan') {
+    const status = statusText(task)
+    if (status !== '') parts.push(status)
+  } else if (core.activity !== null) {
+    parts.push(core.activity)
+  }
+  const agents = agentsPart(core.agents)
+  if (agents !== '') parts.push(agents)
+
+  return parts.length === 0 ? null : parts.join(' · ')
+}

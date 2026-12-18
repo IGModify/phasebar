@@ -1,0 +1,13 @@
+{
+  "name": "phasebar",
+  "owner": {
+    "name": "IGModify"
+  },
+  "plugins": [
+    {
+      "name": "phasebar",
+      "source": "./",
+      "description": "Phased progress bar above the prompt for plans and subagents."
+    }
+  ]
+}

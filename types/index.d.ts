@@ -1,0 +1,100 @@
+export type StepStatus = 'pending' | 'active' | 'done' | 'error'
+
+export type TaskStatus =
+  | 'noPlan'
+  | 'running'
+  | 'stalled'
+  | 'awaitingInput'
+  | 'yourTurn'
+  | 'paused'
+  | 'error'
+  | 'done'
+
+export type AgentStatus = 'running' | 'completed' | 'failed' | 'stopped'
+
+export type Attempt = {
+  agentId: string
+  startedAt: number
+  endedAt?: number
+  status: AgentStatus
+}
+
+export type Step = {
+  id: string
+  title: string
+  status: StepStatus
+  agentId?: string
+  startedAt?: number
+  endedAt?: number
+  /** Number of agents that claimed this step. */
+  attempts?: number
+  attemptLog?: Attempt[]
+  /** Done step that a later plan revision left out; kept so progress never drops. */
+  removedInRevision?: boolean
+  /** Timestamp: the step is new in a merged plan revision (set on merge only, never on replace). */
+  addedInRevision?: number
+}
+
+export type Phase = {
+  title: string
+  steps: Step[]
+}
+
+export type Task = {
+  id: string
+  title: string
+  phases: Phase[]
+  status: TaskStatus
+  startedAt: number
+  endedAt?: number
+  addedBadge?: { count: number; at: number }
+  /** How agents were matched to steps in this task: 'title' once any title matched, 'order' when only the fallback was used. */
+  matchMode?: 'title' | 'order'
+  /** Overlay flags; `status` is always derived from steps, agents and these (see engine.ts). */
+  awaiting?: boolean
+  turnEnd?: 'yourTurn' | 'paused'
+  stalled?: boolean
+}
+
+export type AgentRow = {
+  agentId: string
+  description: string
+  subagentType: string
+  model?: string
+  stepId?: string
+  currentTool?: string
+  startedAt: number
+  endedAt?: number
+  status: AgentStatus
+}
+
+/** A report that reached the reducer before its spawn (session-only, never persisted). */
+export type EarlyReport = { agentId: string; status: 'completed' | 'failed' | 'stopped'; at: number }
+
+declare module 'claude-code' {
+  /** The input of the model's `progress` tool (layer 2); hooks/report.ts reads it as unknown and checks it. */
+  interface McpToolInputs {
+    'mcp__phasebar__progress': {
+      title?: string
+      phases?: { title: string; steps: string[] }[]
+      next?: boolean
+      step?: string | number
+      status?: 'active' | 'done' | 'failed'
+      done?: boolean
+    }
+  }
+  interface PluginState {
+    'phasebar': {
+      task: Task | null
+      agents: AgentRow[]
+      lastEventAt: number
+      isHidden: boolean
+      isExpanded: boolean
+      reportingOverride: boolean | null
+      activity: string | null
+      earlyReports: EarlyReport[]
+      /** Terminal shimmer frame counter: written ~10 times a second, only while the terminal row shows a running task. */
+      motionFrame: number
+    }
+  }
+}

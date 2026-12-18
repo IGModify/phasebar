@@ -1,0 +1,629 @@
+import type { AgentRow, Attempt, EarlyReport, Step, Task, TaskStatus } from '../types'
+import type { ParsedPlan } from './plan'
+
+// Pure state engine. No I/O, no clock, no try/catch: the hook layer catches and reports errors.
+
+export type CoreState = {
+  task: Task | null
+  agents: AgentRow[]
+  lastEventAt: number
+  activity: string | null
+  /** Reports that arrived before their spawn (session-only, never restored); applied when the spawn lands. */
+  earlyReports?: EarlyReport[]
+}
+
+const EARLY_REPORT_CAP = 20
+
+export type CoreEvent =
+  | { type: 'plan'; plan: ParsedPlan; at: number }
+  | { type: 'spawn'; agentId: string; description: string; subagentType: string; model?: string; at: number }
+  | { type: 'report'; agentId: string; status: 'completed' | 'failed' | 'stopped'; at: number }
+  | { type: 'tool'; agentId?: string; label: string; at: number }
+  | { type: 'turnStart'; at: number }
+  | { type: 'turnComplete'; isAborted: boolean; at: number }
+  | { type: 'awaitingInput'; on: boolean; at: number }
+  | { type: 'tick'; at: number; stallMs: number; lastPhaseStallMs: number }
+  | { type: 'restore'; at: number; alive: string[]; resumed: boolean }
+  | { type: 'clear'; at: number }
+  | { type: 'modelStep'; action: ModelAction; at: number }
+  | { type: 'modelPlan'; plan: ParsedPlan; at: number }
+
+/** Layer 2: what the model's `progress` tool does to the steps of the current task. */
+export type ModelAction =
+  | { kind: 'start' }
+  | { kind: 'next' }
+  | { kind: 'finish' }
+  | { kind: 'set'; step: string | number; status: 'active' | 'done' | 'failed' }
+
+/** The agent id the attempts of main-session (layer 2) work are logged under. */
+export const MAIN_AGENT = 'main'
+
+export type Progress = {
+  doneSteps: number
+  totalSteps: number
+  /** 1-based phase of the active step (else the first unfinished, else the last phase). 0 without a task. */
+  phaseIndex: number
+  phaseCount: number
+  /** 1-based overall index of the active step, else of the last done step, else 0. */
+  stepIndex: number
+}
+
+export function initialState(): CoreState {
+  return { task: null, agents: [], lastEventAt: 0, activity: null }
+}
+
+const COMBINING_MARKS = /[̀-ͯ]/g
+
+/** Trim, collapse whitespace, strip emphasis/backticks, Turkish-safe case folding, drop diacritics. */
+export function normalizeTitle(text: string): string {
+  const plain = text
+    .replace(/[`*]+/g, '')
+    .replace(/~~/g, '')
+    .replace(/(^|[^\w])_+|_+(?=[^\w]|$)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+  // Fold the dotted/dotless i family by hand: toLocaleLowerCase('tr') may lack locale data.
+  const folded = plain.replace(/[İIı]/g, 'i').toLowerCase()
+
+  return folded.normalize('NFD').replace(COMBINING_MARKS, '')
+}
+
+function allSteps(task: Task): Step[] {
+  return task.phases.flatMap(phase => phase.steps)
+}
+
+export function activeStep(task: Task | null): Step | null {
+  if (task === null) return null
+
+  return allSteps(task).find(step => step.status === 'active') ?? null
+}
+
+/**
+ * Next step still to be started: the first pending or errored step in plan order, else the
+ * first step that is active but not done. Null when every step is done.
+ */
+export function nextOpenStep(task: Task | null): Step | null {
+  if (task === null) return null
+  const steps = allSteps(task)
+
+  return (
+    steps.find(step => step.status === 'pending' || step.status === 'error') ??
+    steps.find(step => step.status !== 'done') ??
+    null
+  )
+}
+
+/** Real elapsed time: length of the union of the attempts' intervals (running ones end at `now`). */
+export function stepDurationMs(step: Step, now: number): number {
+  const spans = (step.attemptLog ?? [])
+    .map(attempt => ({ from: attempt.startedAt, to: attempt.endedAt ?? now }))
+    .filter(span => span.to > span.from)
+    .sort((x, y) => x.from - y.from)
+  let total = 0
+  let curFrom = 0
+  let curTo = 0
+  let open = false
+  for (const span of spans) {
+    if (open && span.from <= curTo) {
+      curTo = Math.max(curTo, span.to)
+      continue
+    }
+    if (open) total += curTo - curFrom
+    curFrom = span.from
+    curTo = span.to
+    open = true
+  }
+
+  return open ? total + (curTo - curFrom) : total
+}
+
+export function progress(task: Task | null): Progress {
+  if (task === null) return { doneSteps: 0, totalSteps: 0, phaseIndex: 0, phaseCount: 0, stepIndex: 0 }
+  const steps = allSteps(task)
+  const doneSteps = steps.filter(step => step.status === 'done').length
+  const active = steps.findIndex(step => step.status === 'active')
+  let lastDone = -1
+  steps.forEach((step, i) => {
+    if (step.status === 'done') lastDone = i
+  })
+  const stepIdx = active !== -1 ? active : lastDone
+
+  return {
+    doneSteps,
+    totalSteps: steps.length,
+    phaseIndex: phaseIndexOf(task, active) + 1,
+    phaseCount: task.phases.length,
+    stepIndex: stepIdx + 1,
+  }
+}
+
+/** 0-based phase index for the active step; falls back to the first unfinished step, then the last phase. */
+function phaseIndexOf(task: Task, activeFlat: number): number {
+  const steps = allSteps(task)
+  let flat = activeFlat
+  if (flat === -1) flat = steps.findIndex(step => step.status !== 'done')
+  if (flat === -1) return Math.max(task.phases.length - 1, 0)
+  let seen = 0
+  for (let p = 0; p < task.phases.length; p++) {
+    seen += task.phases[p]?.steps.length ?? 0
+    if (flat < seen) return p
+  }
+
+  return Math.max(task.phases.length - 1, 0)
+}
+
+function mapSteps(task: Task, fn: (step: Step) => Step): Task {
+  return { ...task, phases: task.phases.map(phase => ({ ...phase, steps: phase.steps.map(fn) })) }
+}
+
+function allDone(task: Task): boolean {
+  const steps = allSteps(task)
+
+  return steps.length > 0 && steps.every(step => step.status === 'done')
+}
+
+function withoutTool(row: AgentRow): AgentRow {
+  const { currentTool: _dropped, ...rest } = row
+  void _dropped
+
+  return rest
+}
+
+function withoutOverlay(task: Task, key: 'awaiting' | 'turnEnd' | 'stalled'): Task {
+  const copy: Task = { ...task }
+  delete copy[key]
+
+  return copy
+}
+
+/**
+ * Task status is never set directly by events; it is derived here from steps, agents and the
+ * overlay flags (awaiting, turnEnd, stalled). Precedence, highest first:
+ * done > awaitingInput > error > yourTurn/paused > stalled > running.
+ * - done: every step is done. Terminal until a new plan or clear; drops all overlays.
+ * - error: some step is 'error' and no running agent is attached to it. Not sticky: a retry
+ *   that starts makes the step active again, so the status falls back to running.
+ */
+function settle(task: Task, agents: AgentRow[], at: number): Task {
+  if (task.status === 'done') return task
+  if (allDone(task)) {
+    return { ...withoutOverlay(withoutOverlay(withoutOverlay(task, 'awaiting'), 'turnEnd'), 'stalled'), status: 'done', endedAt: at }
+  }
+  const hasError = allSteps(task).some(
+    step => step.status === 'error' && !agents.some(agent => agent.stepId === step.id && agent.status === 'running'),
+  )
+  let status: TaskStatus = 'running'
+  if (task.awaiting === true) status = 'awaitingInput'
+  else if (hasError) status = 'error'
+  else if (task.turnEnd !== undefined) status = task.turnEnd
+  else if (task.stalled === true) status = 'stalled'
+
+  return status === task.status ? task : { ...task, status }
+}
+
+function newTask(plan: ParsedPlan, at: number): Task {
+  return {
+    id: `task-${at}`,
+    title: plan.title,
+    phases: plan.phases.map((phase, p) => ({
+      title: phase.title,
+      steps: phase.steps.map((step, s): Step => ({ id: step.id !== '' ? step.id : `p${p}s${s}`, title: step.title, status: 'pending' })),
+    })),
+    status: 'running',
+    startedAt: at,
+  }
+}
+
+function sharesTitle(task: Task, plan: ParsedPlan): boolean {
+  const old = new Set(allSteps(task).map(step => normalizeTitle(step.title)))
+
+  return plan.phases.some(phase => phase.steps.some(step => old.has(normalizeTitle(step.title))))
+}
+
+// Revision: phases and order come from the new plan. A new step whose normalized title matches an
+// old one (each old step used at most once, first come first served) keeps that old step whole,
+// including its id. Unmatched new steps get fresh ids; unmatched old steps are dropped, so
+// done steps are kept (see below) so done/total only drops when steps were added.
+function revise(task: Task, agents: AgentRow[], plan: ParsedPlan, at: number): { task: Task; agents: AgentRow[] } {
+  const pool = allSteps(task)
+  const used = new Set(pool.map(step => step.id))
+  const taken = new Set<string>()
+  const kept = new Set<string>()
+  let added = 0
+
+  const phases = plan.phases.map((phase, p) => ({
+    title: phase.title,
+    steps: phase.steps.map((parsed, s): Step => {
+      const key = normalizeTitle(parsed.title)
+      const old = pool.find(step => !taken.has(step.id) && normalizeTitle(step.title) === key)
+      if (old) {
+        taken.add(old.id)
+        kept.add(old.id)
+        if (old.removedInRevision === undefined) return old
+        const { removedInRevision: _r, ...revived } = old
+        void _r
+
+        return revived
+      }
+      added++
+      let id = `p${p}s${s}`
+      for (let n = 1; used.has(id); n++) id = `p${p}s${s}-${n}`
+      used.add(id)
+
+      return { id, title: parsed.title, status: 'pending', addedInRevision: at }
+    }),
+  }))
+
+  // Old done steps absent from the new plan stay as done + removedInRevision, placed right after
+  // the nearest earlier old step that is already placed (matched, or a kept one placed before it);
+  // with no such step they go to the start of the first phase. Other absent old steps are dropped.
+  const placed = new Set(kept)
+  pool.forEach((old, i) => {
+    if (kept.has(old.id) || old.status !== 'done') return
+    const flagged: Step = { ...old, removedInRevision: true }
+    let anchor: string | undefined
+    for (let j = i - 1; j >= 0; j--) {
+      const before = pool[j]
+      if (before !== undefined && placed.has(before.id)) {
+        anchor = before.id
+        break
+      }
+    }
+    const target = anchor === undefined ? undefined : phases.find(phase => phase.steps.some(step => step.id === anchor))
+    if (target !== undefined) target.steps.splice(target.steps.findIndex(step => step.id === anchor) + 1, 0, flagged)
+    else phases[0]?.steps.unshift(flagged)
+    placed.add(old.id)
+    kept.add(old.id)
+  })
+
+  const next: Task = { ...task, phases }
+  if (added > 0) next.addedBadge = { count: added, at }
+  else delete next.addedBadge
+  const nextAgents = agents.map(agent => {
+    if (agent.stepId === undefined || kept.has(agent.stepId)) return agent
+    const { stepId: _dropped, ...rest } = agent
+    void _dropped
+
+    return rest
+  })
+
+  return { task: next, agents: nextAgents }
+}
+
+function onPlan(state: CoreState, event: Extract<CoreEvent, { type: 'plan' }>): CoreState {
+  const task = state.task
+  if (task !== null && task.status !== 'done' && sharesTitle(task, event.plan)) {
+    const revised = revise(task, state.agents, event.plan, event.at)
+
+    return { ...state, ...revised, activity: null }
+  }
+  // Otherwise the new plan replaces the task: steps, agents and overlays are dropped.
+  return { ...state, task: newTask(event.plan, event.at), agents: [], activity: null }
+}
+
+type Claim = { step: Step; mode: 'title' | 'order' }
+
+function pickStep(task: Task, description: string): Claim | null {
+  const steps = allSteps(task)
+  // A step is open for a new attempt when pending or errored.
+  const open = steps.filter(step => step.status === 'pending' || step.status === 'error')
+  const key = normalizeTitle(description)
+  if (key !== '') {
+    const matches = (step: Step): boolean => normalizeTitle(step.title) === key
+    // Prefer an open step; else join a step already active (parallel attempts). Done steps never match.
+    const byTitle = open.find(matches) ?? steps.find(step => step.status === 'active' && matches(step))
+    if (byTitle) return { step: byTitle, mode: 'title' }
+  }
+  // Order fallback is only allowed while no agent in this task has matched by title.
+  if (task.matchMode !== 'title') {
+    const first = open[0]
+    if (first) return { step: first, mode: 'order' }
+  }
+
+  return null
+}
+
+function onSpawn(state: CoreState, event: Extract<CoreEvent, { type: 'spawn' }>): CoreState {
+  if (state.agents.some(agent => agent.agentId === event.agentId)) return state
+
+  let task = state.task
+  let stepId: string | undefined
+  if (task !== null && task.status !== 'done') {
+    const claim = pickStep(task, event.description)
+    if (claim) {
+      stepId = claim.step.id
+      const attempt: Attempt = { agentId: event.agentId, startedAt: event.at, status: 'running' }
+      const claimed = mapSteps(task, step => {
+        if (step.id !== claim.step.id) return step
+        const { endedAt: _e, ...rest } = step
+        void _e
+
+        return {
+          ...rest,
+          status: 'active',
+          agentId: event.agentId,
+          startedAt: step.startedAt ?? event.at,
+          attempts: (step.attempts ?? 0) + 1,
+          attemptLog: [...(step.attemptLog ?? []), attempt],
+        }
+      })
+      task = { ...claimed, matchMode: claim.mode === 'title' ? 'title' : (claimed.matchMode ?? 'order') }
+    }
+  }
+
+  const row: AgentRow = {
+    agentId: event.agentId,
+    description: event.description,
+    subagentType: event.subagentType,
+    startedAt: event.at,
+    status: 'running',
+  }
+  if (event.model !== undefined) row.model = event.model
+  if (stepId !== undefined) row.stepId = stepId
+
+  const spawned: CoreState = { ...state, task, agents: [...state.agents, row] }
+  const early = state.earlyReports?.find(item => item.agentId === event.agentId)
+  if (early === undefined) return spawned
+
+  // The report beat its spawn: settle it now, through the normal report path.
+  const rest = (state.earlyReports ?? []).filter(item => item.agentId !== event.agentId)
+  const { earlyReports: _drop, ...bare } = spawned
+  void _drop
+  const settled = onReport(bare, { type: 'report', agentId: early.agentId, status: early.status, at: early.at })
+
+  return rest.length > 0 ? { ...settled, earlyReports: rest } : settled
+}
+
+function onReport(state: CoreState, event: Extract<CoreEvent, { type: 'report' }>): CoreState {
+  const row = state.agents.find(agent => agent.agentId === event.agentId)
+  if (row === undefined) {
+    // Spawn not seen yet (its hook awaits the tool first): remember the report for onSpawn.
+    const held = (state.earlyReports ?? []).filter(item => item.agentId !== event.agentId)
+    const earlyReports = [...held, { agentId: event.agentId, status: event.status, at: event.at }].slice(-EARLY_REPORT_CAP)
+
+    return { ...state, earlyReports }
+  }
+  if (row.status !== 'running') return state
+
+  const agents = state.agents.map(agent =>
+    agent.agentId === event.agentId ? { ...withoutTool(agent), status: event.status, endedAt: event.at } : agent,
+  )
+  let task = state.task
+  if (task !== null && row.stepId !== undefined) {
+    const stepId = row.stepId
+    task = mapSteps(task, step => {
+      if (step.id !== stepId) return step
+      const attemptLog = (step.attemptLog ?? []).map(a =>
+        a.agentId === event.agentId ? { ...a, status: event.status, endedAt: event.at } : a,
+      )
+      const updated: Step = { ...step, attemptLog }
+      if (step.status === 'done') return updated
+      if (event.status === 'completed') return { ...updated, status: 'done', endedAt: event.at }
+      // A failed attempt only errors the step when no other attempt is still running.
+      const otherRunning = attemptLog.some(a => a.status === 'running')
+
+      return otherRunning ? updated : { ...updated, status: 'error', endedAt: event.at }
+    })
+  }
+
+  return { ...state, task, agents }
+}
+
+/** A step by 1-based index, or by title (normalized exact match, else the one step whose title contains it). */
+export function findStep(task: Task, ref: string | number): Step | null {
+  const steps = allSteps(task)
+  if (typeof ref === 'number') return Number.isInteger(ref) ? (steps[ref - 1] ?? null) : null
+  const text = ref.trim()
+  if (/^\d+$/.test(text)) return steps[Number(text) - 1] ?? null
+  const key = normalizeTitle(text)
+  if (key === '') return null
+  const exact = steps.find(step => normalizeTitle(step.title) === key)
+  if (exact !== undefined) return exact
+  const partial = steps.filter(step => normalizeTitle(step.title).includes(key))
+
+  return partial.length === 1 ? (partial[0] ?? null) : null
+}
+
+/**
+ * Layer 2 create: no task or a finished one is replaced; an unfinished task is revised when the plan shares
+ * a step title with it, else left alone (the reason is returned, one line for the model).
+ */
+export function checkModelPlan(task: Task | null, plan: ParsedPlan): string | null {
+  if (task === null || task.status === 'done' || sharesTitle(task, plan)) return null
+  const { doneSteps, totalSteps } = progress(task)
+
+  return `error: a bar is already tracked (${doneSteps}/${totalSteps}); use {next:true} or {step, status}`
+}
+
+/** A short reason why the action cannot apply to this task, or null when it can. */
+export function checkModelAction(task: Task | null, action: ModelAction): string | null {
+  if (task === null) return 'error: no task yet, create one with title and phases'
+  if (task.status === 'done') return 'error: task already done'
+  if (action.kind !== 'set') return null
+  const step = findStep(task, action.step)
+  if (step === null) return 'error: unknown step'
+  // A done step stays done: the fill never goes back (only a revision that adds steps lowers it).
+  if (step.status === 'done' && action.status !== 'done') return 'error: step already done'
+
+  return null
+}
+
+function startStep(step: Step, at: number): Step {
+  const { endedAt: _e, ...rest } = step
+  void _e
+  const attempt: Attempt = { agentId: MAIN_AGENT, startedAt: at, status: 'running' }
+
+  return {
+    ...rest,
+    status: 'active',
+    startedAt: step.startedAt ?? at,
+    attempts: (step.attempts ?? 0) + 1,
+    attemptLog: [...(step.attemptLog ?? []), attempt],
+  }
+}
+
+function closeStep(step: Step, outcome: 'done' | 'error', at: number): Step {
+  const attemptLog = (step.attemptLog ?? []).map((a): Attempt =>
+    a.agentId === MAIN_AGENT && a.status === 'running' ? { ...a, status: outcome === 'done' ? 'completed' : 'failed', endedAt: at } : a,
+  )
+
+  return { ...step, status: outcome, startedAt: step.startedAt ?? at, endedAt: at, ...(attemptLog.length > 0 ? { attemptLog } : {}) }
+}
+
+function onModelStep(state: CoreState, event: Extract<CoreEvent, { type: 'modelStep' }>): CoreState {
+  const before = state.task
+  if (before === null || before.status === 'done' || checkModelAction(before, event.action) !== null) return state
+  const { action, at } = event
+  const replace = (task: Task, id: string, fn: (step: Step) => Step): Task => mapSteps(task, step => (step.id === id ? fn(step) : step))
+  // The next step still to begin; one that is already active is never started twice.
+  const begin = (task: Task): Task => {
+    const target = nextOpenStep(task)
+
+    return target === null || target.status === 'active' ? task : replace(task, target.id, step => startStep(step, at))
+  }
+  let task = before
+  if (action.kind === 'start') {
+    if (!allSteps(task).some(step => step.status === 'active')) task = begin(task)
+  } else if (action.kind === 'next') {
+    const active = activeStep(task)
+    if (active !== null) task = replace(task, active.id, step => closeStep(step, 'done', at))
+    task = begin(task)
+  } else if (action.kind === 'finish') {
+    task = mapSteps(task, step => (step.status === 'done' ? step : closeStep(step, 'done', at)))
+  } else {
+    const target = findStep(task, action.step)
+    if (target !== null) {
+      if (action.status === 'active') {
+        if (target.status !== 'active') task = replace(task, target.id, step => startStep(step, at))
+      } else {
+        task = replace(task, target.id, step => closeStep(step, action.status === 'done' ? 'done' : 'error', at))
+      }
+    }
+  }
+
+  return task === before ? state : { ...state, task }
+}
+
+function onTool(state: CoreState, event: Extract<CoreEvent, { type: 'tool' }>): CoreState {
+  if (event.agentId === undefined) return { ...state, activity: event.label }
+  const id = event.agentId
+  if (!state.agents.some(agent => agent.agentId === id)) return state
+
+  return { ...state, agents: state.agents.map(agent => (agent.agentId === id ? { ...agent, currentTool: event.label } : agent)) }
+}
+
+function onTurnStart(state: CoreState): CoreState {
+  const task = state.task
+  if (task === null || task.turnEnd === undefined) return { ...state, activity: null }
+
+  return { ...state, task: withoutOverlay(task, 'turnEnd'), activity: null }
+}
+
+// A main turn ending never finishes the task ('done' only when the last open step is done).
+// Not aborted: the plan still has open steps, so it is the user's turn ('yourTurn').
+// Aborted: the user stopped the turn ('paused'); running agents lose their "current tool".
+// Both are cleared by the next main turnStart.
+function onTurnComplete(state: CoreState, event: Extract<CoreEvent, { type: 'turnComplete' }>): CoreState {
+  const agents = event.isAborted
+    ? state.agents.map(agent => (agent.status === 'running' ? withoutTool(agent) : agent))
+    : state.agents
+  const turnEnd: 'paused' | 'yourTurn' = event.isAborted ? 'paused' : 'yourTurn'
+  const task = state.task === null || state.task.status === 'done' ? state.task : { ...state.task, turnEnd }
+
+  return { ...state, task, agents, activity: null }
+}
+
+function onAwaitingInput(state: CoreState, event: Extract<CoreEvent, { type: 'awaitingInput' }>): CoreState {
+  const task = state.task
+  if (task === null || task.status === 'done') return state
+  if (event.on) return { ...state, task: { ...task, awaiting: true } }
+
+  return { ...state, task: withoutOverlay(task, 'awaiting') }
+}
+
+function onTick(state: CoreState, event: Extract<CoreEvent, { type: 'tick' }>): CoreState {
+  const task = state.task
+  if (task === null || task.status !== 'running') return state
+  const phaseNo = phaseIndexOf(task, allSteps(task).findIndex(step => step.status === 'active'))
+  const inLastPhase = task.phases.length > 0 && phaseNo === task.phases.length - 1
+  const threshold = inLastPhase ? event.lastPhaseStallMs : event.stallMs
+  if (event.at - state.lastEventAt < threshold) return state
+
+  return { ...state, task: settle({ ...task, stalled: true }, state.agents, event.at) }
+}
+
+// Reconcile with the engine after a load. `alive` = agent ids the engine still runs.
+// Running rows in `alive` are left whole (a later report attaches normally). Other running rows
+// become 'stopped' (kept as history; their steps do NOT turn to 'error'), their open attempts close,
+// and active steps left with no running attempt go back to 'pending' (attempts kept, still claimable).
+// `resumed` (new process, state from the store): also clear activity and give the turn to the
+// person ('yourTurn'). Not resumed (hot reload, atoms survived): overlays and activity stay.
+function onRestore(state: CoreState, event: Extract<CoreEvent, { type: 'restore' }>): CoreState {
+  const alive = new Set(event.alive)
+  const keeps = (agent: AgentRow): boolean => agent.status === 'running' && alive.has(agent.agentId)
+  const agents = state.agents.map((agent): AgentRow => {
+    if (agent.status !== 'running') return agent
+    if (keeps(agent)) return agent
+
+    return { ...withoutTool(agent), status: 'stopped', endedAt: event.at }
+  })
+  const kept = new Set(state.agents.filter(keeps).map(agent => agent.agentId))
+  let task = state.task
+  if (task !== null) {
+    const fixed = mapSteps(task, step => {
+      const attemptLog = step.attemptLog?.map((a): Attempt =>
+        a.status === 'running' && !kept.has(a.agentId) && !(a.agentId === MAIN_AGENT && !event.resumed)
+          ? { ...a, status: 'stopped', endedAt: event.at }
+          : a,
+      )
+      const base: Step = attemptLog === undefined ? step : { ...step, attemptLog }
+      const stillRunning = base.attemptLog?.some(a => a.status === 'running') === true
+
+      return base.status === 'active' && !stillRunning ? { ...base, status: 'pending' } : base
+    })
+    task = event.resumed && fixed.status !== 'done' ? { ...fixed, turnEnd: 'yourTurn' } : fixed
+  }
+
+  return { ...state, task, agents, activity: event.resumed ? null : state.activity }
+}
+
+function apply(state: CoreState, event: Exclude<CoreEvent, { type: 'tick' }>): CoreState {
+  switch (event.type) {
+    case 'plan':
+      return onPlan(state, event)
+    case 'spawn':
+      return onSpawn(state, event)
+    case 'report':
+      return onReport(state, event)
+    case 'tool':
+      return onTool(state, event)
+    case 'turnStart':
+      return onTurnStart(state)
+    case 'turnComplete':
+      return onTurnComplete(state, event)
+    case 'awaitingInput':
+      return onAwaitingInput(state, event)
+    case 'restore':
+      return onRestore(state, event)
+    case 'clear':
+      {
+      const { earlyReports: _drop, ...bare } = state
+      void _drop
+
+      return { ...bare, task: null, agents: [], activity: null }
+    }
+    case 'modelStep':
+      return onModelStep(state, event)
+    case 'modelPlan':
+      return checkModelPlan(state.task, event.plan) === null ? onPlan(state, { type: 'plan', plan: event.plan, at: event.at }) : state
+  }
+}
+
+export function reduce(state: CoreState, event: CoreEvent): CoreState {
+  if (event.type === 'tick') return onTick(state, event)
+  const next = apply(state, event)
+  // Any non-tick event ends a stall, then the status is re-derived.
+  const task = next.task === null ? null : settle(withoutOverlay(next.task, 'stalled'), next.agents, event.at)
+
+  return { ...next, task, lastEventAt: event.at }
+}

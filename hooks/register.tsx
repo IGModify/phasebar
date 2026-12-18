@@ -1,0 +1,700 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register, RenderElement, RenderInput, Timer } from 'claude-code'
+
+import type { AgentRow, EarlyReport, Task } from '../types'
+import { loadOverride, parseStored, persist, report, safely, saveOverride, summaryLine, toolLabel } from './bridge'
+import { checkModelAction, checkModelPlan, progress, reduce } from './engine'
+import type { CoreEvent, CoreState } from './engine'
+import { parsePlan } from './plan'
+import { RULE_TEXT, SECTION_ID, TOOL_DESCRIPTION, TOOL_FULL_NAME, TOOL_NAME, TOOL_SCHEMA, parseReport } from './report'
+import { expandedView, terminalExpandedView } from './expanded'
+import { compactRow } from './row'
+import { COMMANDS, COMMAND_TEXT, effectiveReporting, readSettings } from './settings'
+import type { Settings } from './settings'
+import { terminalRow } from './terminalRow'
+
+const taskRef = { plugin: 'phasebar', key: 'task' } as const
+const task = atom(taskRef, null as Task | null)
+const agentsRef = { plugin: 'phasebar', key: 'agents' } as const
+const agents = atom(agentsRef, [] as AgentRow[])
+const lastEventAtRef = { plugin: 'phasebar', key: 'lastEventAt' } as const
+const lastEventAt = atom(lastEventAtRef, 0)
+/** Session-only: reports that beat their spawn (see engine onReport). */
+const earlyReportsRef = { plugin: 'phasebar', key: 'earlyReports' } as const
+const earlyReports = atom(earlyReportsRef, [] as EarlyReport[])
+const isHidden = atom({ plugin: 'phasebar', key: 'isHidden' } as const, false)
+const isExpanded = atom({ plugin: 'phasebar', key: 'isExpanded' } as const, false)
+const reportingOverride = atom(
+  { plugin: 'phasebar', key: 'reportingOverride' } as const,
+  null as boolean | null,
+)
+const activityRef = { plugin: 'phasebar', key: 'activity' } as const
+const activity = atom(activityRef, null as string | null)
+/** Read only by the terminal render path; the frame timer is its only writer. */
+const motionFrame = atom({ plugin: 'phasebar', key: 'motionFrame' } as const, 0)
+
+const TICK_MS = 5000
+/** Terminal shimmer: at most 10 frames a second. */
+const FRAME_MS = 100
+const FRAME_WRAP = 1_000_000
+const RENDER_ERROR_GAP_MS = 60_000
+const DEFAULT_ROW_WIDTH = 720
+const DEFAULT_COLUMNS = 100
+/** The desktop gives the band's width in cells only; this is a rough px per cell. */
+const PX_PER_CELL = 8
+
+/** An event without its timestamp: the dispatcher stamps it with `$.clock.now()`. */
+type Draft = CoreEvent extends infer E ? (E extends { at: number } ? Omit<E, 'at'> : never) : never
+
+/**
+ * The atoms as stored right now. Reads one moment per dispatch (`$.state.get`), so it is stale for work that
+ * queued behind another job: only render code (read-only) and the first load of the cache use it.
+ */
+async function readAtoms($: EngineInterface): Promise<CoreState> {
+  return {
+    task: await read($, task),
+    agents: await read($, agents),
+    lastEventAt: await read($, lastEventAt),
+    activity: await read($, activity),
+    earlyReports: await read($, earlyReports),
+  }
+}
+
+/** The source of truth for the five core atoms; call only from inside the `enqueue` chain. */
+async function readCore($: EngineInterface): Promise<CoreState> {
+  cache ??= await readAtoms($)
+
+  return cache
+}
+
+/** Sets the cache first, then publishes what changed with plain sets (no ifVersion: nothing to miss), so drawings redraw. */
+async function writeCore($: EngineInterface, before: CoreState, after: CoreState): Promise<void> {
+  cache = after
+  try {
+    if (before.task !== after.task) await $.state.set(taskRef, after.task)
+    if (before.agents !== after.agents) await $.state.set(agentsRef, after.agents)
+    if (before.lastEventAt !== after.lastEventAt) await $.state.set(lastEventAtRef, after.lastEventAt)
+    if (before.activity !== after.activity) await $.state.set(activityRef, after.activity)
+    if (before.earlyReports !== after.earlyReports) await $.state.set(earlyReportsRef, after.earlyReports ?? [])
+  } catch (error) {
+    // A half-published state: drop the cache so the next job reloads what the atoms really hold.
+    cache = null
+    throw error
+  }
+}
+
+/** The core state for code outside the chain (the layer-2 tool): read after every queued job has written. */
+function coreNow($: EngineInterface): Promise<CoreState> {
+  return enqueue(() => readCore($))
+}
+
+function isLive(core: CoreState): boolean {
+  return core.task !== null && (core.task.status === 'running' || core.task.status === 'stalled')
+}
+
+/** The approved plan text of an ExitPlanMode result, or null. */
+function planTextOf(result: unknown): string | null {
+  if (typeof result !== 'object' || result === null) return null
+  const text: unknown = Reflect.get(result, 'plan')
+
+  return typeof text === 'string' ? text : null
+}
+
+// Module state: one dispatcher per loaded copy of the module. A hot reload starts it afresh and
+// `session.start` re-arms the timer from the atoms, which survive.
+let chain: Promise<void> = Promise.resolve()
+/** In-memory truth of task/agents/lastEventAt/activity/earlyReports; null until first loaded from the atoms (fresh load or hot reload). Chain only. */
+let cache: CoreState | null = null
+let timer: Timer | null = null
+let sessionId: string | null = null
+/** The settings of this load (see settings.ts); a /config change reloads the module, which reads them again. */
+let settings: Settings = readSettings({})
+let lastRenderErrorAt = Number.NEGATIVE_INFINITY
+let lastWaiting = false
+let doneTimer: Timer | null = null
+let motionTimer: Timer | null = null
+/** The terminal row has rendered and is not hidden: only then does the frame timer run. */
+let terminalMounted = false
+let motionSlow = false
+let motionTicks = 0
+/** The registered `progress` tool while reporting is on; null while it is off (or after a reload, which drops it). */
+let reportTool: { dispose: () => Promise<void> } | null = null
+let toolChain: Promise<void> = Promise.resolve()
+
+// One event at a time through read -> reduce -> write, so concurrent hooks never lose an update.
+function enqueue<T>(job: () => Promise<T>): Promise<T> {
+  const run = chain.then(job)
+  // The caller's `safely` reports a failure; the chain itself must go on after one.
+  chain = run.then(
+    () => undefined,
+    () => undefined,
+  )
+
+  return run
+}
+
+async function currentSessionId($: EngineInterface): Promise<string> {
+  sessionId ??= await $.session.id()
+
+  return sessionId
+}
+
+function syncTimer($: EngineInterface, core: CoreState): void {
+  if (isLive(core) && timer === null) {
+    timer = $.clock.every(TICK_MS, () => {
+      void safely($, 'tick', () => dispatch($, { type: 'tick', stallMs: settings.stallMs, lastPhaseStallMs: settings.lastPhaseStallMs }))
+    })
+  } else if (!isLive(core) && timer !== null) {
+    timer.cancel()
+    timer = null
+  }
+}
+
+function stopTick(): void {
+  if (timer !== null) {
+    timer.cancel()
+    timer = null
+  }
+}
+
+function stopMotion(): void {
+  if (motionTimer !== null) {
+    motionTimer.cancel()
+    motionTimer = null
+  }
+}
+
+/**
+ * The terminal shimmer's frame timer: runs only while the terminal row is mounted (the desktop animates
+ * in CSS and never gets here), the shimmer setting is on and the task is running or stalled. Any other
+ * state stops it, so an idle session costs nothing. A stalled task advances every other tick (half speed).
+ */
+function syncMotion($: EngineInterface, core: CoreState): void {
+  motionSlow = core.task?.status === 'stalled'
+  if (!(settings.shimmer && terminalMounted && isLive(core))) return stopMotion()
+  if (motionTimer !== null) return
+  motionTicks = 0
+  motionTimer = $.clock.every(FRAME_MS, () => {
+    motionTicks += 1
+    if (motionSlow && motionTicks % 2 === 1) return
+    void safely($, 'frame', async () => {
+      await update($, motionFrame, current => (current + 1) % FRAME_WRAP)
+    })
+  })
+}
+
+function hideBar($: EngineInterface): void {
+  void safely($, 'done', async () => {
+    await update($, isHidden, () => true)
+  })
+}
+
+/** One timeout per finished task: after doneSeconds the finished bar leaves. 0 keeps it until the next message. */
+function armDoneTimer($: EngineInterface, endedAt: number, now: number): void {
+  cancelDoneTimer()
+  if (settings.doneMs <= 0) return
+  doneTimer = $.clock.after(Math.max(endedAt + settings.doneMs - now, 0), () => {
+    doneTimer = null
+    hideBar($)
+  })
+}
+
+function cancelDoneTimer(): void {
+  if (doneTimer !== null) {
+    doneTimer.cancel()
+    doneTimer = null
+  }
+}
+
+/** Reactions to a change of the task's "done" state: collapse once, arm or clear the done timeout. */
+async function onDoneChange($: EngineInterface, draft: Draft, before: CoreState, after: CoreState, now: number): Promise<void> {
+  const was = before.task?.status === 'done'
+  const is = after.task?.status === 'done'
+  if (is && !was) {
+    // The card shrinks to its one line once; the person may open it again afterwards.
+    await update($, isExpanded, () => false)
+    armDoneTimer($, after.task?.endedAt ?? now, now)
+  } else if (!is) {
+    cancelDoneTimer()
+  } else if (draft.type === 'turnStart' && settings.doneMs <= 0) {
+    // doneSeconds 0: the finished bar stays until the next message.
+    hideBar($)
+  }
+}
+
+function dispatch($: EngineInterface, draft: Draft): Promise<void> {
+  return enqueue(async () => {
+    const at = await $.clock.now()
+    const before = await readCore($)
+    const after = reduce(before, { ...draft, at })
+    if (after === before) return
+    await writeCore($, before, after)
+    syncTimer($, after)
+    syncMotion($, after)
+    // Tool labels and stall ticks are transient: not worth a store write.
+    // A new plan brings a closed bar back.
+    if (draft.type === 'plan') await update($, isHidden, () => false)
+    if (draft.type !== 'tool' && draft.type !== 'tick') await persist($, await currentSessionId($), after)
+    await onDoneChange($, draft, before, after, at)
+  })
+}
+
+/**
+ * Ids of the agents the engine still runs: task status pending, running or paused (a subagent that
+ * ended is 'completed'/'failed'/'killed'; `status` alone would call a paused or waiting one dead).
+ * When the list fails the error is reported and `fallback` is used (hot reload: all believed
+ * alive; resume: none).
+ */
+async function aliveAgents($: EngineInterface, fallback: string[]): Promise<string[]> {
+  try {
+    const list = await $.agent.list()
+
+    return list
+      .filter(info => info.taskStatus === 'pending' || info.taskStatus === 'running' || info.taskStatus === 'paused')
+      .map(info => info.id)
+  } catch (error) {
+    await report($, 'agent.list', error)
+
+    return fallback
+  }
+}
+
+/**
+ * Layer 2 (model reporting): the session's /phasebar-report override when there is one, else the
+ * setting. The reporting tool and rule text (next step) ask this and nothing else.
+ */
+export async function reportingEnabled($: EngineInterface): Promise<boolean> {
+  return effectiveReporting(settings.reporting, await read($, reportingOverride))
+}
+
+/**
+ * Keeps the model's `progress` tool in step with `reportingEnabled`: registered while on, taken off the
+ * tool list (`dispose`) while off. Serialized, so quick toggles end in the right state.
+ */
+function syncReportTool($: EngineInterface): Promise<void> {
+  const run = toolChain.then(async () => {
+    const on = await reportingEnabled($)
+    if (on && reportTool === null) {
+      reportTool = await $.tool.register({
+        name: TOOL_NAME,
+        description: TOOL_DESCRIPTION,
+        inputSchema: TOOL_SCHEMA,
+        isDeferred: false,
+        title: 'Progress',
+      })
+    } else if (!on && reportTool !== null) {
+      const held = reportTool
+      reportTool = null
+      await held.dispose()
+    }
+  })
+  // The caller's `safely` reports a failure of `run`; the chain itself must go on after one.
+  toolChain = run.then(
+    () => undefined,
+    () => undefined,
+  )
+
+  return run
+}
+
+/** One call of the model's `progress` tool: returns the one line the model reads. Never throws. */
+async function runReportTool($: EngineInterface, input: unknown): Promise<string> {
+  try {
+    if (!(await reportingEnabled($))) return 'error: progress reporting is off'
+    const parsed = parseReport(input)
+    if (!parsed.ok) return parsed.error
+    const { call } = parsed
+    if (call.kind === 'create') {
+      // An unfinished task is only revised (shared step titles), never replaced by the model.
+      const problem = checkModelPlan((await coreNow($)).task, call.plan)
+      if (problem !== null) return problem
+      await dispatch($, { type: 'modelPlan', plan: call.plan })
+      await dispatch($, { type: 'modelStep', action: { kind: 'start' } })
+    } else {
+      const problem = checkModelAction((await coreNow($)).task, call.action)
+      if (problem !== null) return problem
+      await dispatch($, { type: 'modelStep', action: call.action })
+    }
+    const { doneSteps, totalSteps } = progress((await coreNow($)).task)
+
+    return `ok · ${doneSteps}/${totalSteps}`
+  } catch (error) {
+    await report($, 'progress tool', error)
+
+    return 'error: phasebar failed'
+  }
+}
+
+/** /phasebar: hides or shows the bar; says so when there is no bar to show. */
+async function runProgress($: EngineInterface): Promise<string> {
+  let text: string = COMMAND_TEXT.nothing
+  await enqueue(async () => {
+    const core = await readCore($)
+    if (core.task === null && core.activity === null) return
+    const hidden = await read($, isHidden)
+    await update($, isHidden, () => !hidden)
+    text = hidden ? COMMAND_TEXT.shown : COMMAND_TEXT.hidden
+  })
+
+  return text
+}
+
+/** /phasebar-clear: removes task and agents (engine `clear`, persisted) and stops the done timeout and both timers. */
+async function runClear($: EngineInterface): Promise<string> {
+  await dispatch($, { type: 'clear' })
+  cancelDoneTimer()
+  stopTick()
+  stopMotion()
+
+  return COMMAND_TEXT.cleared
+}
+
+/** /phasebar-report: flips the effective reporting value for this session and keeps it for a resume. */
+async function runReport($: EngineInterface): Promise<string> {
+  let on = false
+  await enqueue(async () => {
+    on = !(await reportingEnabled($))
+    await update($, reportingOverride, () => on)
+    await saveOverride($, await currentSessionId($), on)
+  })
+  await safely($, 'reporting tool', () => syncReportTool($))
+
+  return on ? COMMAND_TEXT.reportOn : COMMAND_TEXT.reportOff
+}
+
+export const register: Register = (on, options) => {
+  settings = readSettings(options)
+  chain = Promise.resolve()
+  cache = null
+  timer = null
+  sessionId = null
+  lastWaiting = false
+  doneTimer = null
+  motionTimer = null
+  terminalMounted = false
+  motionSlow = false
+  // A reload drops the old copy's registration along with its hooks; the new copy registers again at session.start.
+  reportTool = null
+  toolChain = Promise.resolve()
+
+  // Only our own names: a matcher on `command` leaves every other command untouched. A failure is
+  // reported and the command falls through to what was there.
+  on('command.run', { command: 'phasebar' }, async ($, e, next) => {
+    try {
+      return { text: await runProgress($) }
+    } catch (error) {
+      await report($, '/phasebar', error)
+
+      return next(e)
+    }
+  })
+  on('command.run', { command: 'phasebar-clear' }, async ($, e, next) => {
+    try {
+      return { text: await runClear($) }
+    } catch (error) {
+      await report($, '/phasebar-clear', error)
+
+      return next(e)
+    }
+  })
+  on('command.run', { command: 'phasebar-report' }, async ($, e, next) => {
+    try {
+      return { text: await runReport($) }
+    } catch (error) {
+      await report($, '/phasebar-report', error)
+
+      return next(e)
+    }
+  })
+
+  on('session.start', async ($, e, next) => {
+    const ran = await next(e)
+    await safely($, 'command.register', async () => {
+      for (const command of COMMANDS) await $.command.register({ name: command.name, description: command.description })
+    })
+    await safely($, 'reporting', async () => {
+      // A resumed session keeps its /phasebar-report choice; the atom already holds it after a hot reload.
+      if ((await read($, reportingOverride)) === null) {
+        const stored = await loadOverride($, await currentSessionId($))
+        if (stored !== null) await update($, reportingOverride, () => stored)
+      }
+    })
+    await safely($, 'reporting tool', () => syncReportTool($))
+    await safely($, 'session.start', () =>
+      enqueue(async () => {
+        // Reload from the atoms: a real start or resume must not trust a cache from before.
+        cache = null
+        const held = await readCore($)
+        let base = held
+        let resumed = false
+        if (held.task === null) {
+          const stored = parseStored(await $.store.get(`session:${await currentSessionId($)}`))
+          if (stored === null) return
+          base = stored
+          resumed = true
+        }
+        // Resume: no agent of the stored state survives unless the engine lists it. Hot reload: the
+        // atoms survived and so did the background agents; reconcile those that ended in the gap.
+        const alive = await aliveAgents($, resumed ? [] : base.agents.filter(a => a.status === 'running').map(a => a.agentId))
+        const restored = reduce(base, { type: 'restore', at: await $.clock.now(), alive, resumed })
+        await writeCore($, held, restored)
+        syncTimer($, restored)
+        syncMotion($, restored)
+        // A finished bar that was left behind goes once its doneSeconds are over (no collapse: that is for the transition).
+        if (restored.task?.status === 'done') armDoneTimer($, restored.task.endedAt ?? 0, await $.clock.now())
+        await persist($, await currentSessionId($), restored)
+      }),
+    )
+
+    return ran
+  })
+
+  on('tool.call', async ($, e, next) => {
+    const needsPerson = e.tool === 'AskUserQuestion' || e.tool === 'ExitPlanMode'
+    const label = toolLabel(e.tool, { filePath: Reflect.get(e, 'file_path'), command: Reflect.get(e, 'command') })
+    // Fire and forget: the tool call never waits on the mod. Both dispatches are queued here, before
+    // `next` runs, so the "waiting" flag is always on the chain ahead of the "no longer waiting" one below.
+    void safely($, 'tool.call', () => dispatch($, e.agentId === undefined ? { type: 'tool', label } : { type: 'tool', agentId: e.agentId, label }))
+    if (needsPerson) void safely($, 'tool.call', () => dispatch($, { type: 'awaitingInput', on: true }))
+
+    const ran = await next(e).finally(async () => {
+      if (needsPerson) await safely($, 'tool.call', () => dispatch($, { type: 'awaitingInput', on: false }))
+    })
+
+    if (e.tool === 'ExitPlanMode' && ran.deny === undefined && ran.isError !== true) {
+      await safely($, 'plan', async () => {
+        const text = planTextOf(ran.result)
+        const plan = text === null ? null : parsePlan(text)
+        if (plan !== null) await dispatch($, { type: 'plan', plan })
+      })
+    }
+
+    return ran
+  })
+
+  // Layer 2. The tool serves its own calls at `tool.call` (ahead of the permission check: a progress note
+  // must never open a dialog). Off: `tool.offer` keeps it from every model and refuses a stray call.
+  on('tool.call', { tool: TOOL_FULL_NAME }, async ($, e) => {
+    const text = e.agentId === undefined ? await runReportTool($, e) : 'error: progress is for the main session'
+
+    return { result: text }
+  })
+  on('tool.offer', { tool: TOOL_FULL_NAME }, async ($, e, next) => {
+    try {
+      return { isOffered: e.agentId === undefined && (await reportingEnabled($)) }
+    } catch (error) {
+      await report($, 'tool.offer', error)
+
+      return next(e)
+    }
+  })
+  // The rule text joins the system prompt only while reporting is on; any failure leaves the sections as they were.
+  on('prompt.compose', async ($, e, next) => {
+    const ran = await next(e)
+    try {
+      if (!(await reportingEnabled($))) return ran
+
+      return { sections: [...ran.sections.filter(section => section.id !== SECTION_ID), { id: SECTION_ID, text: RULE_TEXT, scope: 'session' }] }
+    } catch (error) {
+      await report($, 'prompt.compose', error)
+
+      return ran
+    }
+  })
+
+  on('agent.spawn', async ($, e, next) => {
+    const ran = await next(e)
+    const agentId = ran.agentId
+    if (ran.deny === undefined && agentId !== undefined) {
+      await safely($, 'agent.spawn', () =>
+        dispatch($, {
+          type: 'spawn',
+          agentId,
+          description: e.description,
+          subagentType: e.subagentType,
+          ...(ran.model !== undefined && ran.model !== '' ? { model: ran.model } : {}),
+        }),
+      )
+    }
+
+    return ran
+  })
+
+  on('agent.report', async ($, e, next) => {
+    const ran = await next(e)
+    await safely($, 'agent.report', () => dispatch($, { type: 'report', agentId: e.agentId, status: e.status }))
+
+    return ran
+  })
+
+  on('turn.start', async ($, e, next) => {
+    const ran = await next(e)
+    if (e.agentId === undefined) await safely($, 'turn.start', () => dispatch($, { type: 'turnStart' }))
+
+    return ran
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const ran = await next(e)
+    if (e.agentId === undefined) {
+      await safely($, 'turn.complete', () => dispatch($, { type: 'turnComplete', isAborted: e.isAborted }))
+    }
+
+    return ran
+  })
+
+  // The session's own "waiting on the person" state: permission prompts, questions, dialogs.
+  on('session.state', async ($, e, next) => {
+    const ran = await next(e)
+    const waiting = e.status === 'waiting'
+    if (waiting !== lastWaiting) {
+      lastWaiting = waiting
+      await safely($, 'session.state', () => dispatch($, { type: 'awaitingInput', on: waiting }))
+    }
+
+    return ran
+  })
+
+  // Desktop and terminal: the compact row. Every other surface: the temporary one-line summary.
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    let row: RenderElement | null = null
+    try {
+      if (await read($, isHidden)) {
+        if (e.surface === 'terminal') {
+          terminalMounted = false
+          stopMotion()
+        }
+      } else {
+        const held = await readAtoms($)
+        // showAgents off: no agent row, no step-row agent info, no "N ajan" suffix, on any surface.
+        const core = settings.showAgents ? held : { ...held, agents: [] }
+        if (e.surface === 'desktop') {
+          row = await desktopRow($, e, core)
+        } else if (e.surface === 'terminal') {
+          row = await terminalBandRow($, e, core)
+        } else {
+          const line = summaryLine(core)
+          if (line !== null) {
+            const { Text } = $.ui.resolve(e)
+            row = <Text>{line}</Text>
+          }
+        }
+      }
+    } catch (error) {
+      const now = await $.clock.now()
+      if (now - lastRenderErrorAt >= RENDER_ERROR_GAP_MS) {
+        lastRenderErrorAt = now
+        await report($, 'render', error)
+      }
+    }
+
+    return row ?? next(e)
+  })
+}
+
+/** Without a plan the row shows the activity strip, but only while there is an activity to show. */
+function rowTask(core: CoreState, now: number): Task | null {
+  return (
+    core.task ??
+    (core.activity === null
+      ? null
+      : { id: 'activity', title: 'Oturum', phases: [], status: 'noPlan', startedAt: core.lastEventAt > 0 ? core.lastEventAt : now })
+  )
+}
+
+async function terminalBandRow(
+  $: EngineInterface,
+  e: RenderInput<'AbovePrompt', 'terminal'>,
+  core: CoreState,
+): Promise<RenderElement | null> {
+  const now = await $.clock.now()
+  const task = rowTask(core, now)
+  if (task === null) return null
+  const expanded = await read($, isExpanded)
+  // The terminal is the only surface that animates from here: mark it mounted and start or stop the frame timer.
+  terminalMounted = true
+  syncMotion($, core)
+  const frame = settings.shimmer && isLive(core) ? await read($, motionFrame) : undefined
+
+  const el = $.ui.resolve(e)
+  const columns = e.props.bodyColumns > 0 ? e.props.bodyColumns : DEFAULT_COLUMNS
+  const { Box, Text } = el
+  const compact = terminalRow(el, task, core.agents, {
+    now,
+    columns: e.props.bodyColumns,
+    activity: core.activity,
+    collapsed: !expanded,
+    expanded,
+    ...(frame === undefined ? {} : { frame }),
+    onCollapse: () => {
+      void safely($, 'collapse', async () => {
+        await update($, isExpanded, current => !current)
+      })
+    },
+    onClose: () => {
+      void safely($, 'close', async () => {
+        await update($, isHidden, () => true)
+      })
+    },
+  })
+  if (!expanded) return compact
+
+  return (
+    <Box key="progress-block" flexDirection="column">
+      {compact}
+      <Box key="divider" flexShrink={0}>
+        <Text dimColor wrap="clip">
+          {'─'.repeat(columns)}
+        </Text>
+      </Box>
+      {terminalExpandedView(el, task, core.agents, { now })}
+    </Box>
+  )
+}
+
+async function desktopRow(
+  $: EngineInterface,
+  e: RenderInput<'AbovePrompt', 'desktop'>,
+  core: CoreState,
+): Promise<RenderElement | null> {
+  const now = await $.clock.now()
+  const task = rowTask(core, now)
+  if (task === null) return null
+  const expanded = await read($, isExpanded)
+  const columns = e.props.bodyColumns
+  const rowWidth = columns > 0 ? Math.min(Math.max(columns * PX_PER_CELL, 320), 960) : DEFAULT_ROW_WIDTH
+
+  const el = $.ui.resolve(e)
+  const { Box } = el
+  const compact = compactRow(el, task, core.agents, {
+    now,
+    rowWidth,
+    shimmer: settings.shimmer,
+    theme: 'auto',
+    activity: core.activity,
+    collapsed: !expanded,
+    expanded,
+    onCollapse: () => {
+      void safely($, 'collapse', async () => {
+        await update($, isExpanded, current => !current)
+      })
+    },
+    onClose: () => {
+      void safely($, 'close', async () => {
+        await update($, isHidden, () => true)
+      })
+    },
+  })
+
+  if (!expanded) return compact
+
+  // BoxProps has a full border only (no single side), so the divider is a dim outline round the detail.
+  return (
+    <Box key="progress-block" flexDirection="column" gap="xs">
+      {compact}
+      <Box key="divider" flexDirection="column" borderStyle="single" borderDimColor paddingLeft={1} paddingRight={1}>
+        {expandedView(el, task, core.agents, { now, theme: 'auto' })}
+      </Box>
+    </Box>
+  )
+}

@@ -1,0 +1,204 @@
+import type { AgentRow, AgentStatus, Step, Task } from '../types'
+import { activeStep, nextOpenStep } from './engine'
+import { clean, formatDuration, shortModel } from './format'
+
+// Plain data of the expanded view (phase list and agent rows), shared by the desktop and the
+// terminal drawing and by the tests. Pure: no I/O, no clock (the caller passes `now`).
+
+export type MarkKind = 'done' | 'active' | 'pending' | 'error' | 'stopped'
+
+/** Fixed text of a done step that a plan revision left out. Never cut. */
+export const REMOVED_TEXT = 'revizyonda çıkarıldı'
+
+/** Finished agents kept in the list: the newest ones; running agents are never capped. */
+export const FINISHED_AGENT_CAP = 5
+
+/** A new step of a revised plan shows "+" until it starts or this long has passed. */
+export const ADDED_MARK_MS = 60_000
+
+export type StepLine = {
+  id: string
+  title: string
+  mark: MarkKind
+  /** Drawn dim: a done step that a revision left out. */
+  faded: boolean
+  /** "↻2" when more than one attempt claimed the step, else empty. */
+  retry: string
+  /** REMOVED_TEXT for a step left out by a revision, else empty. */
+  removed: string
+  /** "4 dk 12 sn", or empty when the step has not run. */
+  duration: string
+  /** New in a plan revision, not started yet and fresh: draw the "+" marker. */
+  added: boolean
+  /** Running agents on this step: "sonnet · Edit a.ts", or "2 ajan · Edit a.ts" for two; empty when none. */
+  agent: string
+}
+
+export type PhaseLine = {
+  title: string
+  mark: MarkKind
+  /** "3 adım · 4 dk 12 sn" (the duration is left out while no step has run). */
+  meta: string
+  /** The phase that holds the active (else next open) step: its steps are listed. */
+  open: boolean
+  /** Only filled for the open phase. */
+  steps: StepLine[]
+}
+
+export type AgentLine = {
+  id: string
+  mark: MarkKind
+  title: string
+  /** Model name or empty. */
+  model: string
+  /** The tool label of a running agent, or empty. */
+  tool: string
+  /** "model · tool", "model" or "tool": the one text the row draws. */
+  info: string
+  duration: string
+  /** Completed, failed or stopped: drawn dim. */
+  finished: boolean
+}
+
+export type AgentList = {
+  rows: AgentLine[]
+  /** Finished agents past the cap ("+2 önceki ajan"), or empty. */
+  more: string
+}
+
+type Span = { from: number; to: number }
+
+/** Length of the union of the spans (overlaps counted once). */
+export function unionMs(spans: Span[]): number {
+  const sorted = spans.filter(span => span.to > span.from).sort((x, y) => x.from - y.from)
+  let total = 0
+  let from = 0
+  let to = 0
+  let open = false
+  for (const span of sorted) {
+    if (open && span.from <= to) {
+      to = Math.max(to, span.to)
+      continue
+    }
+    if (open) total += to - from
+    from = span.from
+    to = span.to
+    open = true
+  }
+
+  return open ? total + (to - from) : total
+}
+
+function spansOf(step: Step, now: number): Span[] {
+  return (step.attemptLog ?? []).map(attempt => ({ from: attempt.startedAt, to: attempt.endedAt ?? now }))
+}
+
+function stepMark(step: Step): MarkKind {
+  return step.status
+}
+
+function agentText(step: Step, agents: AgentRow[]): string {
+  const on = agents.filter(agent => agent.stepId === step.id && agent.status === 'running').sort((x, y) => y.startedAt - x.startedAt)
+  const newest = on[0]
+  if (newest === undefined) return ''
+  const tool = newest.currentTool === undefined ? '' : clean(newest.currentTool)
+  const lead = on.length > 1 ? `${on.length} ajan` : newest.model === undefined ? '' : shortModel(newest.model)
+
+  return [lead, tool].filter(part => part !== '').join(' · ')
+}
+
+function stepLine(step: Step, now: number, agents: AgentRow[]): StepLine {
+  const duration = unionMs(spansOf(step, now))
+  const removed = step.removedInRevision === true
+  const stamp = step.addedInRevision
+
+  return {
+    id: step.id,
+    title: clean(step.title),
+    mark: stepMark(step),
+    faded: removed,
+    retry: (step.attempts ?? 0) > 1 ? `↻${step.attempts}` : '',
+    removed: removed ? REMOVED_TEXT : '',
+    duration: duration > 0 ? formatDuration(duration) : '',
+    added: stamp !== undefined && step.status === 'pending' && step.startedAt === undefined && now - stamp < ADDED_MARK_MS,
+    agent: agentText(step, agents),
+  }
+}
+
+/**
+ * One line per phase. Only the phase that holds the active step (else the next open one) is
+ * open and lists its steps; the others are one-line summaries. Duration of a phase = union of
+ * its steps' attempt spans, so parallel steps are not counted twice.
+ */
+export function phaseSummaries(task: Task, now: number, agents: AgentRow[] = []): PhaseLine[] {
+  const focus = activeStep(task) ?? nextOpenStep(task)
+
+  return task.phases.map(phase => {
+    const steps = phase.steps
+    const open = focus !== null && steps.some(step => step.id === focus.id)
+    const allDone = steps.length > 0 && steps.every(step => step.status === 'done')
+    let mark: MarkKind = 'pending'
+    if (allDone) mark = 'done'
+    else if (steps.some(step => step.status === 'error')) mark = 'error'
+    else if (open) mark = 'active'
+    const duration = unionMs(steps.flatMap(step => spansOf(step, now)))
+    const count = `${steps.length} adım`
+
+    return {
+      title: clean(phase.title),
+      mark,
+      meta: duration > 0 ? `${count} · ${formatDuration(duration)}` : count,
+      open,
+      steps: open ? steps.map(step => stepLine(step, now, agents)) : [],
+    }
+  })
+}
+
+function agentMark(status: AgentStatus): MarkKind {
+  switch (status) {
+    case 'running':
+      return 'active'
+    case 'completed':
+      return 'done'
+    case 'failed':
+      return 'error'
+    default:
+      return 'stopped'
+  }
+}
+
+function agentLine(agent: AgentRow, now: number): AgentLine {
+  const running = agent.status === 'running'
+  const tool = running && agent.currentTool !== undefined ? clean(agent.currentTool) : ''
+
+  return {
+    id: agent.agentId,
+    mark: agentMark(agent.status),
+    title: clean(agent.description),
+    model: agent.model === undefined ? '' : shortModel(agent.model),
+    tool,
+    info: [agent.model === undefined ? '' : shortModel(agent.model), tool].filter(part => part !== '').join(' · '),
+    duration: formatDuration((agent.endedAt ?? now) - agent.startedAt),
+    finished: !running,
+  }
+}
+
+/**
+ * Agent rows: running agents first in start order (rows do not jump around), then the newest
+ * FINISHED_AGENT_CAP finished ones, newest first. Agents bound to a step of the open phase
+ * (`onSteps`, the ids of the steps listed) are left out: their step row carries them.
+ */
+export function agentRows(agents: AgentRow[], now: number, onSteps: ReadonlySet<string> = new Set()): AgentList {
+  const listed = agents.filter(agent => agent.stepId === undefined || !onSteps.has(agent.stepId))
+  const running = listed.filter(agent => agent.status === 'running').sort((x, y) => x.startedAt - y.startedAt)
+  const finished = listed
+    .filter(agent => agent.status !== 'running')
+    .sort((x, y) => (y.endedAt ?? y.startedAt) - (x.endedAt ?? x.startedAt))
+  const shown = finished.slice(0, FINISHED_AGENT_CAP)
+  const hidden = finished.length - shown.length
+
+  return {
+    rows: [...running, ...shown].map(agent => agentLine(agent, now)),
+    more: hidden > 0 ? `+${hidden} önceki ajan` : '',
+  }
+}
