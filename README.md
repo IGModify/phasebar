@@ -18,7 +18,7 @@
 phasebar turns the model's task list into a bar you can read at a glance, in the desktop app and in the terminal. It needs nothing from the model and no plan mode: it reads the task calls and subagent events Claude Code already produces. A plan you approve in plan mode is the fallback when there is no task list.
 
 - **Phases and steps.** Task list items become steps; in an approved plan, headings become phases and bullets become steps. Each step is one flat 3 px segment, with a wider gap between phases and a muted `done/total` count (for example `2/4`) on the right.
-- **Subagents on steps.** A subagent is bound to a step when its description equals the step title exactly.
+- **Subagents on steps.** A subagent is bound to a step when its description equals the step title exactly. An unbound subagent adds its own segment after the steps, and the `done/total` count includes it.
 - **Honest states.** Running, your turn, waiting for input, stalled, error, stopped, done.
 - **Quiet motion.** A calm opacity pulse on the active segment while it runs; off under reduced motion. Colour only says state.
 
@@ -33,18 +33,18 @@ The UI ships in 10 languages; pick one with the `language` setting (English by d
 
 | State | Label shown | Meaning |
 | --- | --- | --- |
-| Running | the active step title | An agent or the main session is working on a step. |
-| Your turn | `Your turn · <next step>` | The turn ended; the next open step is yours to start. |
+| Running | the active step title | An agent or the main session is working on a step. While a subagent runs, the text names it instead of the next list item (one agent: its description; several: `2 agents · <tool>`); a step-bound agent keeps the step title. |
+| Your turn | `Your turn · <next step>` | The main turn ended, no subagent is running, and the next open step is yours to start. |
 | Waiting for input | `Waiting for input` | Claude is waiting for your answer or a permission. |
 | Stalled | `waiting · <step>` | The active step has been silent past `stallSeconds`; the pulse slows down. |
 | Error | `Error · <step>` | A step's agent failed. |
 | Stopped | `Stopped` | The run was interrupted; every segment turns gray. |
-| Done | none | Every segment green and a check; the text and the count are left out on purpose. |
+| Done | none | Every segment green and a check; the text and the count are left out on purpose. A task is not done while a subagent runs; it finishes when the last one reports, and reopens if a new subagent starts. |
 | No plan | the current activity | A thin activity strip (for example `sonnet · Edit a.ts` or `2 agents · Read b.ts`) while subagents run and there is no task list or plan. With `showAgents` off it shows only the count. |
 
 ## Expanded view
 
-Press the chevron on the row to open the phase list. Only the active phase lists its steps.
+Press the chevron on the row to open the phase list. Only the active phase lists its steps. A task list has one phase, so its steps are listed directly, without a phase row.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/expanded-dark.svg">
@@ -84,8 +84,8 @@ The terminal surface draws the same bar with characters and your terminal theme'
 1. Default source: the model's task list, read from tool calls Claude already makes. Desktop app: `mcp__ccd_turn__update_plan` and `mcp__ccd_turn__wrap_up`. Terminal: `TodoWrite`, or `TaskCreate` and `TaskUpdate`. Task calls inside subagent results count too.
 2. Fallback: a plan you approve in plan mode builds the bar only when the session has no task list. A later task list takes over.
 3. For an approved plan, each `##` heading becomes a phase and each bullet under it a step.
-4. A subagent is bound to a step when its `description` equals the step title exactly. On a task-list bar, an agent that matches no step binds to none, because the model drives the list itself. Plan-mode bars keep an order fallback.
-5. Helper agents, whose description matches no step, take no step; they appear as agent rows.
+4. A subagent is bound to a step when its `description` equals the step title exactly. On a task-list bar, an agent that matches no step still binds to no step, because the model drives the list itself, but it gets its own segment. Plan-mode bars keep an order fallback.
+5. Helper agents, whose description matches no step, take no step; they appear as agent rows and add a segment after the steps, after the phase gap: running blue, done gray, failed red, stopped faint. Bound agents add none. Finished unbound agents are capped at 20.
 6. With neither a task list nor a plan, a thin activity strip shows while subagents run.
 7. These plan sections are skipped: Context, Verification, Doğrulama, Kullanıcı kontrolleri, Manual checks, Notlar.
 
