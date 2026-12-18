@@ -158,6 +158,21 @@ export function phaseSummaries(task: Task, now: number, agents: AgentRow[] = [],
   })
 }
 
+export type ExpandedList = {
+  /** Phase header rows; empty for a one-phase task (its steps are in `steps`). */
+  phases: PhaseLine[]
+  /** One-phase task: every step, always listed at the top level (the single phase row only repeats the task title). Empty otherwise. */
+  steps: StepLine[]
+}
+
+/** What the expanded view draws: the phase list, or, for exactly one phase, just its steps. */
+export function expandedList(task: Task, now: number, agents: AgentRow[] = [], lang: Lang = 'en'): ExpandedList {
+  const [only, ...rest] = task.phases
+  if (only !== undefined && rest.length === 0) return { phases: [], steps: only.steps.map(step => stepLine(step, now, agents, lang)) }
+
+  return { phases: phaseSummaries(task, now, agents, lang), steps: [] }
+}
+
 function agentMark(status: AgentStatus): MarkKind {
   switch (status) {
     case 'running':

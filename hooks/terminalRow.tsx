@@ -153,7 +153,7 @@ export function terminalRow(el: TerminalElements, task: Task, agents: AgentRow[]
   const columns = opts.columns > 0 ? opts.columns : DEFAULT_COLUMNS
   const lang = opts.lang ?? 'en'
   const fullTitle = shortTitle(task.title)
-  const shown = rowParts(task, agents, opts.activity, lang)
+  const shown = rowParts(task, agents, opts.activity, lang, opts.expanded === true)
   const parts = opts.expanded === true ? { ...shown, agents: '' } : shown
   const layout = terminalLayout(task, columns, fullTitle, parts.agents, lang, { fixed: parts.fixed, step: parts.title, elapsed: elapsedText(task, opts.now, lang) })
   const title = cut(fullTitle, layout.titleCells)

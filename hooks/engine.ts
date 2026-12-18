@@ -178,6 +178,15 @@ function allDone(task: Task): boolean {
   return steps.length > 0 && steps.every(step => step.status === 'done')
 }
 
+/**
+ * True when every step is done but an agent (bound or not) is still running: the task is not finished yet.
+ * Its status stays running (or stalled/yourTurn per the usual overlays) and turns done when the last agent reports.
+ * No new timeout: a stuck agent is caught by the existing stall logic (tick), as for any open step.
+ */
+export function waitingOnAgents(task: Task | null, agents: AgentRow[]): boolean {
+  return task !== null && task.status !== 'done' && allDone(task) && agents.some(agent => agent.status === 'running')
+}
+
 function withoutTool(row: AgentRow): AgentRow {
   const { currentTool: _dropped, ...rest } = row
   void _dropped
@@ -196,13 +205,16 @@ function withoutOverlay(task: Task, key: 'awaiting' | 'turnEnd' | 'stalled'): Ta
  * Task status is never set directly by events; it is derived here from steps, agents and the
  * overlay flags (awaiting, turnEnd, stalled). Precedence, highest first:
  * done > awaitingInput > error > yourTurn/paused > stalled > running.
- * - done: every step is done. Terminal until a new plan or clear; drops all overlays.
+ * - yourTurn: the main turn ended AND no agent runs. While an agent runs the turn is not the person's (Claude
+ *   continues when it reports), so the status stays running/stalled; the turnEnd flag is kept, and the
+ *   last report settles it to yourTurn (or done). A new main turn clears the flag. 'paused' (aborted) is unaffected.
+ * - done: every step is done and no agent is running. Terminal until a new plan or clear; drops all overlays.
  * - error: some step is 'error' and no running agent is attached to it. Not sticky: a retry
  *   that starts makes the step active again, so the status falls back to running.
  */
 function settle(task: Task, agents: AgentRow[], at: number): Task {
   if (task.status === 'done') return task
-  if (allDone(task)) {
+  if (allDone(task) && !agents.some(agent => agent.status === 'running')) {
     return { ...withoutOverlay(withoutOverlay(withoutOverlay(task, 'awaiting'), 'turnEnd'), 'stalled'), status: 'done', endedAt: at }
   }
   const hasError = allSteps(task).some(
@@ -211,7 +223,7 @@ function settle(task: Task, agents: AgentRow[], at: number): Task {
   let status: TaskStatus = 'running'
   if (task.awaiting === true) status = 'awaitingInput'
   else if (hasError) status = 'error'
-  else if (task.turnEnd !== undefined) status = task.turnEnd
+  else if (task.turnEnd === 'paused' || (task.turnEnd === 'yourTurn' && !agents.some(agent => agent.status === 'running'))) status = task.turnEnd
   else if (task.stalled === true) status = 'stalled'
 
   return status === task.status ? task : { ...task, status }

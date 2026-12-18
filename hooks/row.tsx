@@ -77,7 +77,7 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
   const onClose = opts.onClose ?? noop
   const lang = opts.lang ?? 'en'
   const fullTitle = shortTitle(task.title)
-  const shown = rowParts(task, agents, opts.activity, lang)
+  const shown = rowParts(task, agents, opts.activity, lang, opts.expanded === true)
   const parts = opts.expanded === true ? { ...shown, agents: '' } : shown
   const layout = rowLayout(task, parts, opts.now, opts.rowWidth, fullTitle, lang)
   const title = cutToWidth(fullTitle, layout.titleWidth)

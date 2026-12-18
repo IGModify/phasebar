@@ -1,7 +1,8 @@
 import type { AgentRow, Task } from '../types'
 import { agentsPart, isAgentStrip, counterText, statusParts, statusText } from './bridge'
 import { barBoxWidth } from './barSvg'
-import { progress } from './engine'
+import { activeStep, progress, waitingOnAgents } from './engine'
+import { runningAgentsText } from './expandedData'
 import { clean, formatDuration } from './format'
 import { displayWidth, worstElapsed, worstWord } from './i18n'
 import type { Lang } from './i18n'
@@ -45,13 +46,34 @@ export type RowParts = {
   agents: string
 }
 
-export function rowParts(task: Task, agents: AgentRow[], activity: string | null, lang: Lang = 'en'): RowParts {
+function agentText(on: AgentRow[], agents: AgentRow[], lang: Lang): string {
+  const only = on.length === 1 ? on[0] : undefined
+
+  return only !== undefined && only.description !== '' ? only.description : runningAgentsText(agents, lang) || agentsPart(agents, lang)
+}
+
+export function rowParts(task: Task, agents: AgentRow[], activity: string | null, lang: Lang = 'en', agentsListed = false): RowParts {
   // A strip that already names the running agents does not repeat them as a suffix.
   const running = task.status === 'noPlan' && isAgentStrip(activity, agents, lang) ? '' : agentsPart(agents, lang)
   if (task.status === 'noPlan') return { fixed: '', title: activity === null ? '' : clean(activity), agents: running }
   const status = statusParts(task, lang)
   // Done writes nothing: the ✓ and the full green bar say it (the alt and summaryLine still say "Done").
   if (task.status === 'done') return { fixed: '', title: '', agents: running }
+
+  // An agent is running: the step text names it, not the list's current/next step (the live work is the agent).
+  // Not when every running agent is bound to the active step (its title is the same thing) or the status has no step text
+  // (waiting for input, paused). Status words keep their prefix. One agent: its description; several: "N agents · tool".
+  const on = agents.filter(agent => agent.status === 'running')
+  const stepId = activeStep(task)?.id
+  const sameWork = stepId !== undefined && on.every(agent => agent.stepId === stepId)
+  const word = status.word === '' || status.word.endsWith('·') ? status.word : `${status.word} ·`
+  if (waitingOnAgents(task, agents) && (task.status === 'running' || task.status === 'stalled' || task.status === 'yourTurn')) {
+    return { fixed: word, title: clean(agentText(on, agents, lang)), agents: '' }
+  }
+  // `agentsListed`: the expanded view lists the agents, so the row keeps the step title.
+  if (on.length > 0 && !sameWork && !agentsListed && (task.status === 'running' || task.status === 'stalled' || task.status === 'error')) {
+    return { fixed: word, title: clean(agentText(on, agents, lang)), agents: '' }
+  }
 
   return { fixed: status.word, title: clean(status.title), agents: running }
 }

@@ -4,8 +4,8 @@ import type { AgentRow, Task } from '../types'
 import type { BarTheme } from './barSvg'
 import { MESSAGES } from './i18n'
 import type { Lang } from './i18n'
-import { agentRows, phaseSummaries } from './expandedData'
-import type { AgentLine, MarkKind, PhaseLine, StepLine } from './expandedData'
+import { agentRows, expandedList } from './expandedData'
+import type { AgentLine, ExpandedList, MarkKind, PhaseLine, StepLine } from './expandedData'
 import { MARK_SIZE, markSvg, plusSvg } from './markSvg'
 import type { BarColor } from './terminalBar'
 
@@ -34,16 +34,16 @@ export type TerminalExpandedOptions = {
 const INDENT = 2
 
 /** Ids of the steps listed in the open phase: agents bound to them are drawn on their step row. */
-function listedStepIds(phases: PhaseLine[]): Set<string> {
-  return new Set(phases.flatMap(phase => phase.steps.map(step => step.id)))
+function listedStepIds(list: ExpandedList): Set<string> {
+  return new Set([...list.steps, ...list.phases.flatMap(phase => phase.steps)].map(step => step.id))
 }
 
 export function expandedView(el: ExpandedDesktopElements, task: Task, agents: AgentRow[], opts: ExpandedOptions): RenderElement {
   const { Box, Text, Svg } = el
   const lang = opts.lang ?? 'en'
   const words = MESSAGES[lang]
-  const phases = phaseSummaries(task, opts.now, agents, lang)
-  const list = agentRows(agents, opts.now, listedStepIds(phases), lang)
+  const shown = expandedList(task, opts.now, agents, lang)
+  const list = agentRows(agents, opts.now, listedStepIds(shown), lang)
 
   const markEl = (key: string, kind: MarkKind, faded: boolean, id: string): RenderElement => (
     <Box key={key} flexShrink={0}>
@@ -74,8 +74,8 @@ export function expandedView(el: ExpandedDesktopElements, task: Task, agents: Ag
       {phase.steps.map((step, j) => stepRow(step, `${i}-${j}`))}
     </Box>
   )
-  const stepRow = (step: StepLine, id: string): RenderElement => (
-    <Box key={`step-${id}`} flexDirection="row" alignItems="center" gap="sm" paddingLeft={INDENT}>
+  const stepRow = (step: StepLine, id: string, indent = INDENT): RenderElement => (
+    <Box key={`step-${id}`} flexDirection="row" alignItems="center" gap="sm" paddingLeft={indent}>
       {markEl('mark', step.mark, step.faded, `ps${id.replace('-', 'x')}`)}
       <Box key="title" flexShrink={1} minWidth={0}>
         <Text dimColor={step.faded} wrap="truncate-end">
@@ -110,7 +110,8 @@ export function expandedView(el: ExpandedDesktopElements, task: Task, agents: Ag
   return (
     <Box key="progress-expanded" flexDirection="column" gap="sm">
       <Box key="phases" flexDirection="column" gap="xs">
-        {phases.map(phaseRow)}
+        {shown.steps.map((step, j) => stepRow(step, `0-${j}`, 0))}
+        {shown.phases.map(phaseRow)}
       </Box>
       {list.rows.length === 0 ? null : (
         <Box key="agents" flexDirection="column" gap="xs">
@@ -141,8 +142,8 @@ const TERM_MARKS: Record<MarkKind, TermMark> = {
 export function terminalExpandedView(el: ExpandedTerminalElements, task: Task, agents: AgentRow[], opts: TerminalExpandedOptions): RenderElement {
   const { Box, Text } = el
   const lang = opts.lang ?? 'en'
-  const phases = phaseSummaries(task, opts.now, agents, lang)
-  const list = agentRows(agents, opts.now, listedStepIds(phases), lang)
+  const shown = expandedList(task, opts.now, agents, lang)
+  const list = agentRows(agents, opts.now, listedStepIds(shown), lang)
 
   const markEl = (kind: MarkKind, dim: boolean): RenderElement => (
     <Box key="mark" flexShrink={0}>
@@ -159,8 +160,8 @@ export function terminalExpandedView(el: ExpandedTerminalElements, task: Task, a
     )
   const grow = (key: string): RenderElement => <Box key={key} flexGrow={1} />
 
-  const stepRow = (step: StepLine, id: string): RenderElement => (
-    <Box key={`step-${id}`} flexDirection="row" gap={1} paddingLeft={INDENT}>
+  const stepRow = (step: StepLine, id: string, indent = INDENT): RenderElement => (
+    <Box key={`step-${id}`} flexDirection="row" gap={1} paddingLeft={indent}>
       {markEl(step.mark, step.faded)}
       <Box key="title" flexShrink={1} minWidth={0}>
         <Text dimColor={step.faded} wrap="truncate-end">
@@ -210,7 +211,8 @@ export function terminalExpandedView(el: ExpandedTerminalElements, task: Task, a
 
   return (
     <Box key="progress-expanded" flexDirection="column">
-      {phases.map(phaseRow)}
+      {shown.steps.map((step, j) => stepRow(step, `0-${j}`, 0))}
+      {shown.phases.map(phaseRow)}
       {list.rows.length === 0 ? null : (
         <Box key="agents-gap" flexShrink={0}>
           <Text> </Text>

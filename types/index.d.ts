@@ -52,6 +52,7 @@ export type Task = {
   matchMode?: 'title' | 'order'
   /** Overlay flags; `status` is always derived from steps, agents and these (see engine.ts). */
   awaiting?: boolean
+  /** Main turn ended. 'yourTurn' shows as status only while no agent runs (the flag is kept and settles on the last report); a new main turn clears it. */
   turnEnd?: 'yourTurn' | 'paused'
   stalled?: boolean
   /** Where the bar came from: the session task list or a plan-mode plan. Missing means 'plan' (data saved before the task list existed). */
