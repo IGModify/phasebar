@@ -11,7 +11,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-2F6FEB?style=flat-square)](LICENSE)
 [![Claude Code mod](https://img.shields.io/badge/Claude%20Code-mod-555?style=flat-square)](#install)
-[![Version 0.3.3](https://img.shields.io/badge/version-0.3.3-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
+[![Version 0.3.4](https://img.shields.io/badge/version-0.3.4-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
 
 </div>
 
@@ -40,7 +40,7 @@ The UI ships in 10 languages; pick one with the `language` setting (English by d
 | Error | `Error · <step>` | A step's agent failed. |
 | Stopped | `Stopped` | The run was interrupted; every segment turns gray. |
 | Done | none | Every segment green and a check; the text and the count are left out on purpose. A task is not done while a subagent runs; it finishes when the last one reports, and reopens if a new subagent starts. |
-| No plan | the current activity | A thin activity strip (for example `sonnet · Edit a.ts` or `2 agents · Read b.ts`) while subagents run and there is no task list or plan. With `showAgents` off it shows only the count. |
+| No plan | the current activity | A thin activity strip while subagents run and there is no task list or plan. The dot and the strip are blue (calm pulse) while work runs and gray when nothing does. The title names the working agent (one agent: its description; several: `2 agents`; main-session activity only: `Session`), the text after the bar is the detail (for example `sonnet · Edit a.ts` or `Read b.ts`). With `showAgents` off it shows only the count. |
 
 ## Expanded view
 
@@ -84,7 +84,7 @@ The terminal surface draws the same bar with characters and your terminal theme'
 phasebar watches the work Claude is already doing in your session and turns it into progress you can read at a glance. There is nothing to set up and no plan mode to enter.
 
 - **It follows Claude's own to-do list.** While Claude works it keeps a task list: `mcp__ccd_turn__update_plan` and `mcp__ccd_turn__wrap_up` in the desktop app, `TodoWrite` or `TaskCreate` and `TaskUpdate` in the terminal, including task calls made inside subagents. Each item is a segment, and the bar fills as Claude checks items off.
-- **It follows every subagent.** A subagent whose description equals a step title works on that step. Any other subagent gets its own segment after the steps, so the bar matches the rows in the expanded view. The row names the agent that is working right now.
+- **It follows every subagent.** A subagent whose description equals a step title, or one started while a task-list step is active, works on that step. Any other subagent gets its own segment after the steps, so the bar matches the rows in the expanded view. The row names the agent that is working right now.
 - **It knows when the work is really finished.** The bar does not turn green while a subagent is still running, and it reopens if a new one starts. "Your turn" appears only when Claude has stopped and nothing is running.
 - **No list, still something to see.** When subagents run without a task list, a thin activity strip shows what they are doing.
 - **Plan mode is optional.** If you approve a plan in plan mode and the session has no task list, its `##` headings become phases and its bullets become steps; the sections Context, Verification, Doğrulama, Kullanıcı kontrolleri, Manual checks and Notlar are skipped. A task list that arrives later takes over.

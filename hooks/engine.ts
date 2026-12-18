@@ -419,7 +419,7 @@ function onPlan(state: CoreState, event: Extract<CoreEvent, { type: 'plan' }>): 
   return { ...state, task: newTask(event.plan, event.at), agents: [], activity: null }
 }
 
-type Claim = { step: Step; mode: 'title' | 'order' }
+type Claim = { step: Step; mode: 'title' | 'order' | 'active' }
 
 function pickStep(task: Task, description: string): Claim | null {
   const steps = allSteps(task)
@@ -432,9 +432,17 @@ function pickStep(task: Task, description: string): Claim | null {
     const byTitle = open.find(matches) ?? steps.find(step => step.status === 'active' && matches(step))
     if (byTitle) return { step: byTitle, mode: 'title' }
   }
+  // A task-list task: the one active step is what the model is working on and delegating, so the agent joins it.
+  // No active step or several: unbound (its own segment). Never a pending or done step.
+  if (task.source === 'taskList') {
+    const active = steps.filter(step => step.status === 'active' && step.removedInRevision !== true)
+    const only = active.length === 1 ? active[0] : undefined
+
+    return only === undefined ? null : { step: only, mode: 'active' }
+  }
   // Order fallback is only allowed while no agent in this task has matched by title, and never for a
   // task-list task: there the main model drives step status itself, so a helper agent must not claim a step.
-  if (task.source !== 'taskList' && task.matchMode !== 'title') {
+  if (task.matchMode !== 'title') {
     const first = open[0]
     if (first) return { step: first, mode: 'order' }
   }
@@ -466,7 +474,7 @@ function onSpawn(state: CoreState, event: Extract<CoreEvent, { type: 'spawn' }>)
           attemptLog: [...(step.attemptLog ?? []), attempt],
         }
       })
-      task = { ...claimed, matchMode: claim.mode === 'title' ? 'title' : (claimed.matchMode ?? 'order') }
+      task = { ...claimed, matchMode: claim.mode === 'title' ? 'title' : claim.mode === 'active' ? claimed.matchMode : (claimed.matchMode ?? 'order') }
     }
   }
 

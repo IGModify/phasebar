@@ -24,6 +24,8 @@ export type BarOptions = {
   title?: string
   /** Language of the step tooltips; English when left out. */
   lang?: Lang
+  /** The no-plan strip stands for running work: it draws in the accent blue (and pulses with the shimmer); otherwise neutral gray. */
+  live?: boolean
 }
 
 export const BAR_HEIGHT = 12
@@ -231,11 +233,13 @@ export function barSvg(task: Task, opts: BarOptions): string {
   const y = String(Math.floor((BAR_HEIGHT - SEGMENT_HEIGHT) / 2) + 1)
 
   if (layout.segments.length === 0) {
-    const pulse = opts.shimmer ? ' pu sl' : ''
+    const live = opts.live === true
+    const pulse = live && opts.shimmer ? ' pu sl' : ''
     const strip = stripWidth(opts.width)
+    // Running work: the active tone (blue), the same as an active step. Idle: the neutral gray strip.
     const body =
       `<rect class="t" x="0" y="${y}" width="${strip}" height="${SEGMENT_HEIGHT}" rx="${SEGMENT_RADIUS}"/>` +
-      `<rect class="ac${pulse}" x="0" y="${y}" width="${strip}" height="${SEGMENT_HEIGHT}" rx="${SEGMENT_RADIUS}" opacity=".5"/>`
+      `<rect class="${live ? 'sa' : 'ac'}${pulse}" x="0" y="${y}" width="${strip}" height="${SEGMENT_HEIGHT}" rx="${SEGMENT_RADIUS}"${live ? '' : ' opacity=".5"'}/>`
 
     return document(p, strip, BAR_HEIGHT, body, styleSheet(p, opts.theme), opts.title)
   }
@@ -272,7 +276,7 @@ export function barSvg(task: Task, opts: BarOptions): string {
 export const STATUS_DOT_SIZE = 12
 
 /** The status dot, drawn from the same palette as the bar: check when done, red when failed, amber when waiting. Still: no motion. */
-export function statusDotSvg(task: Task, opts: { theme: BarTheme; idPrefix?: string; now?: number }): string {
+export function statusDotSvg(task: Task, opts: { theme: BarTheme; idPrefix?: string; now?: number; live?: boolean }): string {
   const p = (opts.idPrefix ?? 'pd').replace(/[^a-zA-Z0-9]/g, '') || 'pd'
   const c = STATUS_DOT_SIZE / 2
   let body: string
@@ -290,7 +294,7 @@ export function statusDotSvg(task: Task, opts: { theme: BarTheme; idPrefix?: str
       body = `<circle class="dg" opacity=".6" cx="${c}" cy="${c}" r="4.5"/>`
       break
     case 'noPlan':
-      body = `<circle class="dg" cx="${c}" cy="${c}" r="4.5"/>`
+      body = `<circle class="${opts.live === true ? 'dc' : 'dg'}" cx="${c}" cy="${c}" r="4.5"/>`
       break
     default:
       body = `<circle class="dc" cx="${c}" cy="${c}" r="4.5"/>`

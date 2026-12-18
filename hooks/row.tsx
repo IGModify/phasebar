@@ -5,10 +5,9 @@ import { barSvg, statusDotSvg, STATUS_DOT_SIZE } from './barSvg'
 import type { BarTheme } from './barSvg'
 import { counterText } from './bridge'
 import { withAgentSegments } from './engine'
-import { shortTitle } from './format'
 import type { Lang } from './i18n'
 import { MESSAGES } from './i18n'
-import { cutToWidth, elapsedText, rowLabel, rowLayout, rowParts, stepCountText } from './rowText'
+import { cutToWidth, elapsedText, rowLabel, rowLayout, rowParts, rowTitle, stepCountText, stripLive } from './rowText'
 
 // Compact row of the desktop surface: dot · title · step segments · label · step count · elapsed · buttons.
 // The bar's box is as wide as its segments draw, so the step text follows right behind it; title and step text are
@@ -77,7 +76,8 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
   const onCollapse = opts.onCollapse ?? noop
   const onClose = opts.onClose ?? noop
   const lang = opts.lang ?? 'en'
-  const fullTitle = shortTitle(task.title)
+  const fullTitle = rowTitle(task, agents, lang)
+  const live = stripLive(task, agents, opts.activity)
   const shown = rowParts(task, agents, opts.activity, lang, opts.expanded === true)
   const parts = opts.expanded === true ? { ...shown, agents: '' } : shown
   // The bar and the n/m count also draw the unbound agents of the task as segments.
@@ -86,8 +86,8 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
   const title = cutToWidth(fullTitle, layout.titleWidth)
   const stepText = cutToWidth(parts.title, layout.stepWidth)
   const alt = rowLabel(task, agents, opts.activity, lang)
-  const bar = barSvg(drawn, { width: layout.barWidth, theme: opts.theme, shimmer: opts.shimmer, now: opts.now, lang, ...(task.status === 'noPlan' ? {} : { title: counterText(drawn, lang) }) })
-  const dot = statusDotSvg(task, { theme: opts.theme, now: opts.now })
+  const bar = barSvg(drawn, { width: layout.barWidth, theme: opts.theme, shimmer: opts.shimmer, now: opts.now, lang, live, ...(task.status === 'noPlan' ? {} : { title: counterText(drawn, lang) }) })
+  const dot = statusDotSvg(task, { theme: opts.theme, now: opts.now, live })
 
   const dotEl = (
     <Box flexShrink={0}>

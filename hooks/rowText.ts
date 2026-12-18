@@ -3,8 +3,8 @@ import { agentsPart, isAgentStrip, counterText, statusParts, statusText } from '
 import { barBoxWidth } from './barSvg'
 import { activeStep, progress, waitingOnAgents, withAgentSegments } from './engine'
 import { runningAgentsText } from './expandedData'
-import { clean, formatDuration } from './format'
-import { displayWidth, worstElapsed, worstWord } from './i18n'
+import { clean, formatDuration, shortTitle } from './format'
+import { displayWidth, MESSAGES, worstElapsed, worstWord } from './i18n'
 import type { Lang } from './i18n'
 
 // Text parts of the compact row, kept apart from the JSX so they stay pure and easy to preview.
@@ -37,6 +37,25 @@ export function elapsedText(task: Task, now: number, lang: Lang = 'en'): string 
   return formatDuration((task.endedAt ?? now) - task.startedAt, lang)
 }
 
+/** Whether the no-plan strip stands for running work (a running subagent or main-session activity): blue; otherwise neutral gray. */
+export function stripLive(task: Task, agents: AgentRow[], activity: string | null): boolean {
+  return task.status === 'noPlan' && (agents.some(agent => agent.status === 'running') || (activity !== null && activity !== ''))
+}
+
+/**
+ * The row's title. The no-plan strip is named after what works: one running subagent gives its description, several
+ * give the "N agents" text; main-session activity only (or an agent without a description) keeps the session label.
+ */
+export function rowTitle(task: Task, agents: AgentRow[], lang: Lang = 'en'): string {
+  if (task.status !== 'noPlan') return shortTitle(task.title)
+  const on = agents.filter(agent => agent.status === 'running')
+  const only = on.length === 1 ? on[0] : undefined
+  if (only !== undefined && clean(only.description) !== '') return clean(only.description)
+  if (on.length > 1) return MESSAGES[lang].agents(on.length)
+
+  return shortTitle(task.title)
+}
+
 export type RowParts = {
   /** Status word, never cut ("Your turn ·", "Error ·", "Waiting for input"). Empty while running and without a plan. */
   fixed: string
@@ -55,7 +74,13 @@ function agentText(on: AgentRow[], agents: AgentRow[], lang: Lang): string {
 export function rowParts(task: Task, agents: AgentRow[], activity: string | null, lang: Lang = 'en', agentsListed = false): RowParts {
   // A strip that already names the running agents does not repeat them as a suffix.
   const running = task.status === 'noPlan' && isAgentStrip(activity, agents, lang) ? '' : agentsPart(agents, lang)
-  if (task.status === 'noPlan') return { fixed: '', title: activity === null ? '' : clean(activity), agents: running }
+  if (task.status === 'noPlan') {
+    // The strip's title already says "N agents"; the text keeps the detail (tool) only.
+    const on = agents.filter(agent => agent.status === 'running')
+    const detail = on.length > 1 && isAgentStrip(activity, agents, lang) ? [...on].sort((x, y) => y.startedAt - x.startedAt)[0]?.currentTool : undefined
+
+    return { fixed: '', title: activity === null ? '' : on.length > 1 && isAgentStrip(activity, agents, lang) ? clean(detail ?? '') : clean(activity), agents: running }
+  }
   const status = statusParts(task, lang)
   // Done writes nothing: the ✓ and the full green bar say it (the alt and summaryLine still say "Done").
   if (task.status === 'done') return { fixed: '', title: '', agents: running }

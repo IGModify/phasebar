@@ -2,10 +2,10 @@ import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { AgentRow, Task } from '../types'
 import { withAgentSegments } from './engine'
-import { clean, shortTitle } from './format'
+import { clean } from './format'
 import { displayWidth, worstElapsed, worstWord } from './i18n'
 import type { Lang } from './i18n'
-import { elapsedText, rowParts, shareWidth, stepCountText } from './rowText'
+import { elapsedText, rowParts, rowTitle, shareWidth, stepCountText, stripLive } from './rowText'
 import { segmentsWidth, terminalBar } from './terminalBar'
 import type { BarColor, Segment } from './terminalBar'
 
@@ -81,14 +81,14 @@ function cut(text: string, max: number): string {
 
 type Mark = { char: string; color?: BarColor; dim?: boolean }
 
-function markOf(task: Task): Mark {
+function markOf(task: Task, live = false): Mark {
   switch (task.status) {
     case 'done':
       return { char: '✓', color: 'success' }
     case 'error':
       return { char: '!', color: 'error' }
     case 'noPlan':
-      return { char: '○', color: 'inactive' }
+      return live ? { char: '●', color: 'permission' } : { char: '○', color: 'inactive' }
     case 'paused':
       return { char: '●', dim: true }
     case 'awaitingInput':
@@ -153,7 +153,8 @@ export function terminalRow(el: TerminalElements, task: Task, agents: AgentRow[]
   const onClose = opts.onClose ?? noop
   const columns = opts.columns > 0 ? opts.columns : DEFAULT_COLUMNS
   const lang = opts.lang ?? 'en'
-  const fullTitle = shortTitle(task.title)
+  const fullTitle = rowTitle(task, agents, lang)
+  const live = stripLive(task, agents, opts.activity)
   const shown = rowParts(task, agents, opts.activity, lang, opts.expanded === true)
   const parts = opts.expanded === true ? { ...shown, agents: '' } : shown
   // The bar and the n/m count also draw the unbound agents of the task as segments.
@@ -161,8 +162,8 @@ export function terminalRow(el: TerminalElements, task: Task, agents: AgentRow[]
   const layout = terminalLayout(drawn, columns, fullTitle, parts.agents, lang, { fixed: parts.fixed, step: parts.title, elapsed: elapsedText(task, opts.now, lang) })
   const title = cut(fullTitle, layout.titleCells)
   const stepText = cut(parts.title, layout.stepCells)
-  const segments: Segment[] = terminalBar(drawn, { width: layout.barWidth, ...(opts.frame === undefined ? {} : { frame: opts.frame }) })
-  const mark = markOf(task)
+  const segments: Segment[] = terminalBar(drawn, { width: layout.barWidth, ...(live ? { live } : {}), ...(opts.frame === undefined ? {} : { frame: opts.frame }) })
+  const mark = markOf(task, live)
 
   const markEl = (
     <Box key="mark" flexShrink={0}>

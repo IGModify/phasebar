@@ -102,7 +102,10 @@ function coreNow($: EngineInterface): Promise<CoreState> {
 }
 
 function isLive(core: CoreState): boolean {
-  return core.task !== null && (core.task.status === 'running' || core.task.status === 'stalled')
+  // The no-plan strip animates too while it stands for running work.
+  if (core.task === null) return core.activity !== null || core.agents.some(agent => agent.status === 'running')
+
+  return core.task.status === 'running' || core.task.status === 'stalled'
 }
 
 /** The approved plan text of an ExitPlanMode result, or null. */

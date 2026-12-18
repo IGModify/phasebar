@@ -97,10 +97,15 @@ function pulseDim(frame: number): boolean {
  * steps). No plan: a flat strip of `━`, as long as a short plan's bar (`MIN_BAR_SPAN_CELLS`, at most the width). `opts.frame` (only given while the task runs and the
  * shimmer is on) dims the active step in the second half of a 1.4 s pulse; the glyph count never changes.
  */
-export function terminalBar(task: Task, opts: { width: number; frame?: number }): Segment[] {
+export function terminalBar(task: Task, opts: { width: number; frame?: number; live?: boolean }): Segment[] {
   const width = Math.max(Math.floor(opts.width), 1)
   const phases = task.status === 'noPlan' ? [] : task.phases.filter(phase => phase.steps.length > 0)
-  if (phases.length === 0) return merge(Array.from({ length: Math.min(width, MIN_BAR_SPAN_CELLS) }, () => ({ char: STEP, ...TONE_STYLE.pending })))
+  if (phases.length === 0) {
+    // Running work: the active tone (blue), dimmed in the second half of the pulse; idle: the faint gray strip.
+    const style = opts.live === true ? { ...TONE_STYLE.active, ...(opts.frame !== undefined && pulseDim(opts.frame) ? { dim: true } : {}) } : TONE_STYLE.pending
+
+    return merge(Array.from({ length: Math.min(width, MIN_BAR_SPAN_CELLS) }, () => ({ char: STEP, ...style })))
+  }
 
   const tones = segmentTones(task)
   const total = phases.reduce((sum, phase) => sum + phase.steps.length, 0)
