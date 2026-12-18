@@ -11,7 +11,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-2F6FEB?style=flat-square)](LICENSE)
 [![Claude Code mod](https://img.shields.io/badge/Claude%20Code-mod-555?style=flat-square)](#install)
-[![Version 0.3.2](https://img.shields.io/badge/version-0.3.2-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
+[![Version 0.3.3](https://img.shields.io/badge/version-0.3.3-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
 
 </div>
 
@@ -119,7 +119,7 @@ In the desktop app, where `/plugin` does not run: click + next to the prompt box
 
 ## Commands
 
-- `/phasebar`: hide or show the bar and the activity strip.
+- `/phasebar`: show the bar and the activity strip again after you closed them with the x.
 - `/phasebar-clear`: remove the bar and the subagent rows.
 - `/phasebar-report`: turn layer 2 reporting on or off for this session.
 

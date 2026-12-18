@@ -29,7 +29,11 @@ const earlyReports = atom(earlyReportsRef, [] as EarlyReport[])
 /** The session's task list (see taskList.ts); persisted with the task. */
 const taskListRef = { plugin: 'phasebar', key: 'taskList' } as const
 const taskList = atom(taskListRef, null as TaskListState | null)
-const isHidden = atom({ plugin: 'phasebar', key: 'isHidden' } as const, false)
+/**
+ * What the person closed with the x: the id of the row that was showing ('activity' for the strip), or null
+ * while nothing is closed. Scoped to that work: see `unhideOn`.
+ */
+const hiddenFor = atom({ plugin: 'phasebar', key: 'hiddenFor' } as const, null as string | null)
 const isExpanded = atom({ plugin: 'phasebar', key: 'isExpanded' } as const, false)
 const reportingOverride = atom(
   { plugin: 'phasebar', key: 'reportingOverride' } as const,
@@ -192,10 +196,36 @@ function syncMotion($: EngineInterface, core: CoreState): void {
   })
 }
 
-function hideBar($: EngineInterface): void {
-  void safely($, 'done', async () => {
-    await update($, isHidden, () => true)
-  })
+/**
+ * The finished task leaves: the done timeout (or the next message with doneSeconds 0) clears it like /phasebar-clear
+ * does, so the next work builds a fresh bar. It never touches the person's own close (`hiddenFor`).
+ * Only a task that is still done goes; a reopened one is also spared by `cancelDoneTimer`.
+ */
+function dismissDone($: EngineInterface): void {
+  void safely($, 'done', () =>
+    enqueue(async () => {
+      if ((await readCore($)).task?.status !== 'done') return
+      await dispatchNow($, { type: 'clear' })
+    }),
+  )
+}
+
+/** The row id the bar shows for `core` ('activity' for the strip), or null when nothing shows. */
+function shownId(core: CoreState): string | null {
+  if (core.task !== null) return core.task.id
+
+  return stripText(core, settings.showAgents, settings.lang) === null ? null : 'activity'
+}
+
+/**
+ * Whether this change brings a closed bar back: a new plan or task list, a new subagent, another row id (a new
+ * task, or the strip appearing or going), or the task leaving done (reopened). The same task progressing stays closed.
+ */
+function unhideOn(draft: Draft, before: CoreState, after: CoreState, closedFor: string): boolean {
+  if (draft.type === 'plan' || draft.type === 'spawn' || (draft.type === 'taskList' && draft.list !== null)) return true
+  if (shownId(after) !== closedFor) return true
+
+  return before.task?.status === 'done' && after.task?.status !== 'done'
 }
 
 /** One timeout per finished task: after doneSeconds the finished bar leaves. 0 keeps it until the next message. */
@@ -204,7 +234,7 @@ function armDoneTimer($: EngineInterface, endedAt: number, now: number): void {
   if (settings.doneMs <= 0) return
   doneTimer = $.clock.after(Math.max(endedAt + settings.doneMs - now, 0), () => {
     doneTimer = null
-    hideBar($)
+    dismissDone($)
   })
 }
 
@@ -227,7 +257,7 @@ async function onDoneChange($: EngineInterface, draft: Draft, before: CoreState,
     cancelDoneTimer()
   } else if (draft.type === 'turnStart' && settings.doneMs <= 0) {
     // doneSeconds 0: the finished bar stays until the next message.
-    hideBar($)
+    dismissDone($)
   }
 }
 
@@ -241,8 +271,9 @@ async function dispatchNow($: EngineInterface, draft: Draft): Promise<void> {
   syncTimer($, after)
   syncMotion($, after)
   // Tool labels and stall ticks are transient: not worth a store write.
-  // A new plan (or a task list that builds a bar) brings a closed bar back.
-  if (draft.type === 'plan' || (draft.type === 'taskList' && draft.list !== null)) await update($, isHidden, () => false)
+  // New work brings a closed bar back (see unhideOn).
+  const closedFor = await read($, hiddenFor)
+  if (closedFor !== null && unhideOn(draft, before, after, closedFor)) await update($, hiddenFor, () => null)
   if (draft.type !== 'tool' && draft.type !== 'tick') await persist($, await currentSessionId($), after)
   await onDoneChange($, draft, before, after, at)
 }
@@ -352,15 +383,19 @@ async function runReportTool($: EngineInterface, input: unknown): Promise<string
   }
 }
 
-/** /phasebar: hides or shows the bar; says so when there is no bar to show. */
+/** /phasebar: shows a closed bar; says so when it already shows or when there is no bar to show. */
 async function runProgress($: EngineInterface): Promise<string> {
   let text: string = MESSAGES[settings.lang].reply.nothing
   await enqueue(async () => {
     const core = await readCore($)
     if (core.task === null && stripText(core, true, settings.lang) === null) return
-    const hidden = await read($, isHidden)
-    await update($, isHidden, () => !hidden)
-    text = hidden ? MESSAGES[settings.lang].reply.shown : MESSAGES[settings.lang].reply.hidden
+    if ((await read($, hiddenFor)) === null) {
+      text = MESSAGES[settings.lang].reply.showing
+
+      return
+    }
+    await update($, hiddenFor, () => null)
+    text = MESSAGES[settings.lang].reply.shown
   })
 
   return text
@@ -599,7 +634,7 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     let row: RenderElement | null = null
     try {
-      if (await read($, isHidden)) {
+      if ((await read($, hiddenFor)) !== null) {
         if (e.surface === 'terminal') {
           terminalMounted = false
           stopMotion()
@@ -676,7 +711,7 @@ async function terminalBandRow(
     },
     onClose: () => {
       void safely($, 'close', async () => {
-        await update($, isHidden, () => true)
+        await update($, hiddenFor, () => task.id)
       })
     },
   })
@@ -725,7 +760,7 @@ async function desktopRow(
     },
     onClose: () => {
       void safely($, 'close', async () => {
-        await update($, isHidden, () => true)
+        await update($, hiddenFor, () => task.id)
       })
     },
   })

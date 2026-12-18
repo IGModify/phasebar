@@ -91,7 +91,8 @@ declare module 'claude-code' {
       task: Task | null
       agents: AgentRow[]
       lastEventAt: number
-      isHidden: boolean
+      /** Id of the row the person closed with the x ('activity' for the strip); null while nothing is closed. */
+      hiddenFor: string | null
       isExpanded: boolean
       reportingOverride: boolean | null
       activity: string | null

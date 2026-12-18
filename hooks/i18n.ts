@@ -49,7 +49,7 @@ export interface Messages {
   counter: (phase: number, phases: number, done: number, total: number) => string
   /** Replies of the slash commands. */
   reply: {
-    hidden: string
+    showing: string
     shown: string
     nothing: string
     cleared: string
@@ -95,7 +95,7 @@ const EN: Messages = {
   earlierAgents: n => `+${n} earlier ${n === 1 ? 'agent' : 'agents'}`,
   counter: (p, c, d, t) => `Phase ${p}/${c} · ${d}/${t} ${t === 1 ? 'step' : 'steps'} done`,
   reply: {
-    hidden: 'Progress bar hidden.',
+    showing: 'The bar is already showing. Its x hides it.',
     shown: 'Progress bar shown.',
     nothing: 'There is no bar to show.',
     cleared: 'Bar cleared.',
@@ -103,7 +103,7 @@ const EN: Messages = {
     reportOff: 'Reporting is off for this session.',
   },
   describe: {
-    phasebar: 'Hides or shows the progress bar.',
+    phasebar: 'Shows the progress bar again after you closed it.',
     clear: 'Removes the progress bar and the subagent rows.',
     report: "Turns the model's progress reporting (layer 2) on or off for this session.",
   },
@@ -129,7 +129,7 @@ const TR: Messages = {
   earlierAgents: n => `+${n} önceki ajan`,
   counter: (p, c, d, t) => `Aşama ${p}/${c} · ${d}/${t} adım bitti`,
   reply: {
-    hidden: 'İlerleme çubuğu gizlendi.',
+    showing: 'Çubuk zaten görünüyor. Çubuktaki x onu gizler.',
     shown: 'İlerleme çubuğu gösteriliyor.',
     nothing: 'Gösterilecek bir çubuk yok.',
     cleared: 'Çubuk kaldırıldı.',
@@ -137,7 +137,7 @@ const TR: Messages = {
     reportOff: 'Raporlama bu oturum için kapalı.',
   },
   describe: {
-    phasebar: 'İlerleme çubuğunu gizler ya da gösterir.',
+    phasebar: 'Kapattığın ilerleme çubuğunu yeniden gösterir.',
     clear: 'İlerleme çubuğunu ve alt ajan satırlarını kaldırır.',
     report: 'Modelin ilerleme raporlamasını (katman 2) bu oturum için açar ya da kapatır.',
   },
@@ -163,7 +163,7 @@ const ES: Messages = {
   earlierAgents: n => `+${n} ${n === 1 ? 'agente anterior' : 'agentes anteriores'}`,
   counter: (p, c, d, t) => `Fase ${p}/${c} · ${d}/${t} ${t === 1 ? 'paso hecho' : 'pasos hechos'}`,
   reply: {
-    hidden: 'Barra de progreso oculta.',
+    showing: 'La barra ya se ve. La x de la barra la oculta.',
     shown: 'Barra de progreso visible.',
     nothing: 'No hay ninguna barra que mostrar.',
     cleared: 'Barra eliminada.',
@@ -171,7 +171,7 @@ const ES: Messages = {
     reportOff: 'El informe está desactivado en esta sesión.',
   },
   describe: {
-    phasebar: 'Oculta o muestra la barra de progreso.',
+    phasebar: 'Vuelve a mostrar la barra de progreso que cerraste.',
     clear: 'Quita la barra de progreso y las filas de subagentes.',
     report: 'Activa o desactiva en esta sesión el informe de progreso del modelo (capa 2).',
   },
@@ -197,7 +197,7 @@ const ZH: Messages = {
   earlierAgents: n => `+${n} 个更早的代理`,
   counter: (p, c, d, t) => `阶段 ${p}/${c} · 已完成 ${d}/${t} 步`,
   reply: {
-    hidden: '进度条已隐藏。',
+    showing: '进度条已在显示。点击条上的 x 可隐藏。',
     shown: '进度条已显示。',
     nothing: '没有可显示的进度条。',
     cleared: '进度条已清除。',
@@ -205,7 +205,7 @@ const ZH: Messages = {
     reportOff: '本会话已关闭汇报。',
   },
   describe: {
-    phasebar: '隐藏或显示进度条。',
+    phasebar: '重新显示你关闭的进度条。',
     clear: '移除进度条和子代理行。',
     report: '为本会话开启或关闭模型的进度汇报（第 2 层）。',
   },
@@ -231,7 +231,7 @@ const JA: Messages = {
   earlierAgents: n => `+${n} 件の過去のエージェント`,
   counter: (p, c, d, t) => `フェーズ ${p}/${c} · ${d}/${t} ステップ完了`,
   reply: {
-    hidden: '進捗バーを非表示にしました。',
+    showing: 'バーはすでに表示されています。バーの x で非表示にできます。',
     shown: '進捗バーを表示しています。',
     nothing: '表示できるバーがありません。',
     cleared: 'バーを削除しました。',
@@ -239,7 +239,7 @@ const JA: Messages = {
     reportOff: 'このセッションでは報告がオフです。',
   },
   describe: {
-    phasebar: '進捗バーを非表示/表示します。',
+    phasebar: '閉じた進捗バーを再表示します。',
     clear: '進捗バーとサブエージェントの行を削除します。',
     report: 'このセッションでモデルの進捗報告（レイヤー2）をオン/オフします。',
   },
@@ -265,7 +265,7 @@ const DE: Messages = {
   earlierAgents: n => `+${n} ${n === 1 ? 'früherer Agent' : 'frühere Agenten'}`,
   counter: (p, c, d, t) => `Phase ${p}/${c} · ${d}/${t} ${t === 1 ? 'Schritt' : 'Schritte'} erledigt`,
   reply: {
-    hidden: 'Fortschrittsleiste ausgeblendet.',
+    showing: 'Die Leiste ist schon sichtbar. Das x auf der Leiste blendet sie aus.',
     shown: 'Fortschrittsleiste wird angezeigt.',
     nothing: 'Es gibt keine Leiste zum Anzeigen.',
     cleared: 'Leiste entfernt.',
@@ -273,7 +273,7 @@ const DE: Messages = {
     reportOff: 'Berichte sind für diese Sitzung aus.',
   },
   describe: {
-    phasebar: 'Blendet die Fortschrittsleiste aus oder ein.',
+    phasebar: 'Zeigt die geschlossene Fortschrittsleiste wieder an.',
     clear: 'Entfernt die Fortschrittsleiste und die Subagent-Zeilen.',
     report: 'Schaltet die Fortschrittsberichte des Modells (Ebene 2) für diese Sitzung an oder aus.',
   },
@@ -299,7 +299,7 @@ const RU: Messages = {
   earlierAgents: n => `+${n} ${ru(n, 'прежний агент', 'прежних агента', 'прежних агентов')}`,
   counter: (p, c, d, t) => `Этап ${p}/${c} · готово ${d}/${t} шагов`,
   reply: {
-    hidden: 'Индикатор прогресса скрыт.',
+    showing: 'Индикатор уже показан. Крестик на нём скрывает его.',
     shown: 'Индикатор прогресса показан.',
     nothing: 'Нет индикатора для показа.',
     cleared: 'Индикатор удалён.',
@@ -307,7 +307,7 @@ const RU: Messages = {
     reportOff: 'Отчёты выключены для этой сессии.',
   },
   describe: {
-    phasebar: 'Скрывает или показывает индикатор прогресса.',
+    phasebar: 'Снова показывает закрытый индикатор прогресса.',
     clear: 'Убирает индикатор прогресса и строки субагентов.',
     report: 'Включает или выключает отчёты модели о прогрессе (уровень 2) для этой сессии.',
   },
@@ -333,7 +333,7 @@ const FR: Messages = {
   earlierAgents: n => `+${n} ${n < 2 ? 'agent précédent' : 'agents précédents'}`,
   counter: (p, c, d, t) => `Phase ${p}/${c} · ${d}/${t} ${t < 2 ? 'étape terminée' : 'étapes terminées'}`,
   reply: {
-    hidden: 'Barre de progression masquée.',
+    showing: 'La barre est déjà visible. Son x la masque.',
     shown: 'Barre de progression affichée.',
     nothing: 'Aucune barre à afficher.',
     cleared: 'Barre supprimée.',
@@ -341,7 +341,7 @@ const FR: Messages = {
     reportOff: 'Le suivi est désactivé pour cette session.',
   },
   describe: {
-    phasebar: 'Masque ou affiche la barre de progression.',
+    phasebar: 'Réaffiche la barre de progression que vous avez fermée.',
     clear: 'Supprime la barre de progression et les lignes de sous-agents.',
     report: 'Active ou désactive le suivi de progression du modèle (couche 2) pour cette session.',
   },
@@ -367,7 +367,7 @@ const PT: Messages = {
   earlierAgents: n => `+${n} ${n === 1 ? 'agente anterior' : 'agentes anteriores'}`,
   counter: (p, c, d, t) => `Fase ${p}/${c} · ${d}/${t} ${t === 1 ? 'etapa concluída' : 'etapas concluídas'}`,
   reply: {
-    hidden: 'Barra de progresso oculta.',
+    showing: 'A barra já está visível. O x da barra oculta-a.',
     shown: 'Barra de progresso visível.',
     nothing: 'Não há barra para mostrar.',
     cleared: 'Barra removida.',
@@ -375,7 +375,7 @@ const PT: Messages = {
     reportOff: 'O relatório está desativado nesta sessão.',
   },
   describe: {
-    phasebar: 'Oculta ou mostra a barra de progresso.',
+    phasebar: 'Mostra de novo a barra de progresso que você fechou.',
     clear: 'Remove a barra de progresso e as linhas de subagentes.',
     report: 'Ativa ou desativa nesta sessão o relatório de progresso do modelo (camada 2).',
   },
@@ -401,7 +401,7 @@ const KO: Messages = {
   earlierAgents: n => `+이전 에이전트 ${n}개`,
   counter: (p, c, d, t) => `단계 ${p}/${c} · 작업 ${d}/${t} 완료`,
   reply: {
-    hidden: '진행 막대를 숨겼습니다.',
+    showing: '막대가 이미 표시되어 있습니다. 막대의 x로 숨깁니다.',
     shown: '진행 막대를 표시합니다.',
     nothing: '표시할 막대가 없습니다.',
     cleared: '막대를 제거했습니다.',
@@ -409,7 +409,7 @@ const KO: Messages = {
     reportOff: '이 세션에서 보고가 꺼져 있습니다.',
   },
   describe: {
-    phasebar: '진행 막대를 숨기거나 표시합니다.',
+    phasebar: '닫은 진행 막대를 다시 표시합니다.',
     clear: '진행 막대와 서브에이전트 행을 제거합니다.',
     report: '이 세션에서 모델의 진행 보고(2계층)를 켜거나 끕니다.',
   },
