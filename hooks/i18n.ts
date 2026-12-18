@@ -27,6 +27,8 @@ export interface Messages {
   done: string
   /** Title of the activity strip shown while there is no plan. */
   session: string
+  /** Title of a task built from the session task list when the list has none. */
+  tasks: string
   /** Alt texts of the expanded view's marks. */
   markAlt: Record<MarkWord, string>
   /** Alt text of the "+" mark of a step a plan revision added. */
@@ -81,6 +83,7 @@ const EN: Messages = {
   paused: 'Stopped',
   done: 'Done',
   session: 'Session',
+  tasks: 'Tasks',
   markAlt: { done: 'done', active: 'running', pending: 'pending', error: 'error', stopped: 'stopped' },
   addedAlt: 'added in revision',
   removedInRevision: 'removed in revision',
@@ -114,6 +117,7 @@ const TR: Messages = {
   paused: 'Durduruldu',
   done: 'Bitti',
   session: 'Oturum',
+  tasks: 'Görevler',
   markAlt: { done: 'bitti', active: 'çalışıyor', pending: 'bekliyor', error: 'hata', stopped: 'durduruldu' },
   addedAlt: 'revizyonda eklendi',
   removedInRevision: 'revizyonda çıkarıldı',
@@ -147,6 +151,7 @@ const ES: Messages = {
   paused: 'Detenido',
   done: 'Listo',
   session: 'Sesión',
+  tasks: 'Tareas',
   markAlt: { done: 'hecho', active: 'en curso', pending: 'pendiente', error: 'error', stopped: 'detenido' },
   addedAlt: 'añadido en la revisión',
   removedInRevision: 'quitado en la revisión',
@@ -180,6 +185,7 @@ const ZH: Messages = {
   paused: '已停止',
   done: '完成',
   session: '会话',
+  tasks: '任务',
   markAlt: { done: '已完成', active: '进行中', pending: '待处理', error: '错误', stopped: '已停止' },
   addedAlt: '修订中新增',
   removedInRevision: '修订中已移除',
@@ -213,6 +219,7 @@ const JA: Messages = {
   paused: '停止',
   done: '完了',
   session: 'セッション',
+  tasks: 'タスク',
   markAlt: { done: '完了', active: '実行中', pending: '待機', error: 'エラー', stopped: '停止' },
   addedAlt: '改訂で追加',
   removedInRevision: '改訂で削除',
@@ -246,6 +253,7 @@ const DE: Messages = {
   paused: 'Gestoppt',
   done: 'Fertig',
   session: 'Sitzung',
+  tasks: 'Aufgaben',
   markAlt: { done: 'fertig', active: 'läuft', pending: 'ausstehend', error: 'Fehler', stopped: 'gestoppt' },
   addedAlt: 'in der Überarbeitung hinzugefügt',
   removedInRevision: 'in der Überarbeitung entfernt',
@@ -279,6 +287,7 @@ const RU: Messages = {
   paused: 'Остановлено',
   done: 'Готово',
   session: 'Сессия',
+  tasks: 'Задачи',
   markAlt: { done: 'готово', active: 'выполняется', pending: 'ожидает', error: 'ошибка', stopped: 'остановлено' },
   addedAlt: 'добавлено при пересмотре',
   removedInRevision: 'убрано при пересмотре',
@@ -312,6 +321,7 @@ const FR: Messages = {
   paused: 'Arrêté',
   done: 'Terminé',
   session: 'Session',
+  tasks: 'Tâches',
   markAlt: { done: 'terminé', active: 'en cours', pending: 'en attente', error: 'erreur', stopped: 'arrêté' },
   addedAlt: 'ajoutée à la révision',
   removedInRevision: 'retirée à la révision',
@@ -345,6 +355,7 @@ const PT: Messages = {
   paused: 'Parado',
   done: 'Concluído',
   session: 'Sessão',
+  tasks: 'Tarefas',
   markAlt: { done: 'concluído', active: 'em andamento', pending: 'pendente', error: 'erro', stopped: 'parado' },
   addedAlt: 'adicionada na revisão',
   removedInRevision: 'removida na revisão',
@@ -378,6 +389,7 @@ const KO: Messages = {
   paused: '중지됨',
   done: '완료',
   session: '세션',
+  tasks: '작업',
   markAlt: { done: '완료', active: '진행 중', pending: '대기', error: '오류', stopped: '중지됨' },
   addedAlt: '수정 시 추가됨',
   removedInRevision: '수정 시 제거됨',

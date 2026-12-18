@@ -7,9 +7,11 @@ import { counterText } from './bridge'
 import { shortTitle } from './format'
 import type { Lang } from './i18n'
 import { MESSAGES } from './i18n'
-import { elapsedText, rowLabel, rowLayout, rowParts } from './rowText'
+import { cutToWidth, elapsedText, rowLabel, rowLayout, rowParts, stepCountText } from './rowText'
 
-// Compact row of the desktop surface: dot · title · phased bar · label · elapsed · buttons.
+// Compact row of the desktop surface: dot · title · step segments · label · step count · elapsed · buttons.
+// The bar's box is as wide as its segments draw, so the step text follows right behind it; title and step text are
+// cut to the widths rowLayout hands out (the title keeps its room first).
 // Pure: it only builds elements from the table it is given (no `$`, no I/O).
 
 export type RowElements = Pick<ElementTable<'desktop'>, 'Box' | 'Text' | 'Button' | 'Svg'>
@@ -56,6 +58,15 @@ function dotAlt(task: Task, lang: Lang): string {
   }
 }
 
+/** The status word takes the state's colour (theme keys follow the person's theme); other states stay secondary. */
+const STATE_COLOR: Partial<Record<Task['status'], 'warning' | 'error' | 'inactive'>> = {
+  yourTurn: 'warning',
+  awaitingInput: 'warning',
+  stalled: 'warning',
+  error: 'error',
+  paused: 'inactive',
+}
+
 function noop(): void {
   // Wired up in a later step.
 }
@@ -65,10 +76,12 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
   const onCollapse = opts.onCollapse ?? noop
   const onClose = opts.onClose ?? noop
   const lang = opts.lang ?? 'en'
-  const title = shortTitle(task.title)
+  const fullTitle = shortTitle(task.title)
   const shown = rowParts(task, agents, opts.activity, lang)
   const parts = opts.expanded === true ? { ...shown, agents: '' } : shown
-  const layout = rowLayout(task, parts, opts.now, opts.rowWidth, title, lang)
+  const layout = rowLayout(task, parts, opts.now, opts.rowWidth, fullTitle, lang)
+  const title = cutToWidth(fullTitle, layout.titleWidth)
+  const stepText = cutToWidth(parts.title, layout.stepWidth)
   const alt = rowLabel(task, agents, opts.activity, lang)
   const bar = barSvg(task, { width: layout.barWidth, theme: opts.theme, shimmer: opts.shimmer, now: opts.now, lang, ...(task.status === 'noPlan' ? {} : { title: counterText(task, lang) }) })
   const dot = statusDotSvg(task, { theme: opts.theme, now: opts.now })
@@ -78,48 +91,59 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
       <Svg isInteractive source={dot} alt={dotAlt(task, lang)} width={STATUS_DOT_SIZE} height={STATUS_DOT_SIZE} />
     </Box>
   )
-  // Box sizes are cells on the desktop, so no Box gets a numeric width: only flex rules decide.
-  const titleEl = (
-    <Box flexShrink={1} minWidth={0}>
-      <Text weight="medium" wrap="truncate-end">
-        {title}
-      </Text>
+  // Box sizes are cells on the desktop, so no Box gets a numeric width: only flex rules decide. The title and the
+  // step text are cut by rowLayout's budget beforehand; the shrink factors are only a safety net if the font runs
+  // wider than the estimate (the step text gives way first, then the title); the one flexible space of the row is
+  // between the end of the left cluster and the right cluster.
+  // Hierarchy: the title is primary and semibold, the step text secondary and regular, count and time tertiary.
+  const dotTitleEl = (
+    <Box key="dot-title" flexDirection="row" alignItems="center" gap="sm" flexShrink={1} minWidth={0}>
+      <Box flexShrink={0}>
+        <Svg isInteractive source={dot} alt={dotAlt(task, lang)} width={STATUS_DOT_SIZE} height={STATUS_DOT_SIZE} />
+      </Box>
+      <Box flexShrink={1} minWidth={0}>
+        <Text weight="semibold" wrap="truncate-end">
+          {title}
+        </Text>
+      </Box>
     </Box>
   )
   const barEl = (
-    <Box flexShrink={0}>
-      <Svg isInteractive source={bar} alt={alt || counterText(task, lang)} width={layout.barWidth} height={12} />
+    <Box key="bar" flexShrink={0}>
+      <Svg isInteractive source={bar} alt={alt || counterText(task, lang)} width={layout.barBox} height={12} />
     </Box>
   )
-  // Direct children of the row: counter and state word never shrink, only the step title is cut.
-  const fixedEl =
-    parts.fixed === '' ? null : (
-      <Box key="fixed" flexShrink={0}>
-        <Text weight="medium" tabular wrap="clip" maxLines={1}>
-          {parts.fixed}
-        </Text>
-      </Box>
-    )
+  // The status word may take the state's colour; the rest of the run is secondary. One run, one box, no gap inside.
+  const wordColor = STATE_COLOR[task.status]
   const stepEl =
-    parts.title === '' ? (
-      <Box key="step" flexGrow={1} />
-    ) : (
-      <Box key="step" flexGrow={1} flexShrink={1} minWidth={0}>
-        <Text weight="medium" wrap="truncate-end">
-          {parts.title}
+    parts.fixed === '' && stepText === '' ? null : (
+      <Box key="step" flexShrink={4} minWidth={0}>
+        <Text weight="regular" dimColor wrap="truncate-end">
+          {parts.fixed === '' ? null : (
+            <Text key="word" weight="medium" dimColor={false} {...(wordColor === undefined ? {} : { color: wordColor })}>
+              {stepText === '' ? parts.fixed : `${parts.fixed} `}
+            </Text>
+          )}
+          {stepText}
         </Text>
       </Box>
     )
   const agentsEl = layout.showAgents ? (
     <Box key="agents" flexShrink={0}>
-      <Text weight="medium" wrap="clip" maxLines={1}>
+      <Text weight="regular" dimColor wrap="clip" maxLines={1}>
         {parts.agents}
       </Text>
     </Box>
   ) : null
+  const count = stepCountText(task)
   const tail = (
-    <Box key="tail" flexDirection="row" alignItems="center" gap="sm" flexShrink={0}>
-      <Text tabular dimColor>
+    <Box key="tail" flexDirection="row" alignItems="center" gap="md" flexShrink={0}>
+      {count === '' ? null : (
+        <Text key="count" tabular color="inactive">
+          {count}
+        </Text>
+      )}
+      <Text tabular color="inactive">
         {elapsedText(task, opts.now, lang)}
       </Text>
       <Button key="collapse" label={opts.collapsed ? '▸' : '▾'} plain dimColor onPress={onCollapse} />
@@ -129,13 +153,13 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
 
   if (layout.wide) {
     return (
-      <Box key="progress-row" flexDirection="row" alignItems="center" gap="sm">
-        {dotEl}
-        {titleEl}
-        {barEl}
-        {fixedEl}
-        {stepEl}
-        {agentsEl}
+      <Box key="progress-row" flexDirection="row" alignItems="center" gap="md">
+        <Box key="left" flexDirection="row" alignItems="center" gap="md" flexGrow={1} flexShrink={1} minWidth={0}>
+          {dotTitleEl}
+          {barEl}
+          {stepEl}
+          {agentsEl}
+        </Box>
         {tail}
       </Box>
     )
@@ -143,15 +167,14 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
 
   return (
     <Box key="progress-row" flexDirection="column" gap="xs">
-      <Box flexDirection="row" alignItems="center" gap="sm">
-        {dotEl}
-        {titleEl}
-        {barEl}
-        <Box flexGrow={1} />
+      <Box flexDirection="row" alignItems="center" gap="md">
+        <Box key="left" flexDirection="row" alignItems="center" gap="md" flexGrow={1} flexShrink={1} minWidth={0}>
+          {dotTitleEl}
+          {barEl}
+        </Box>
         {tail}
       </Box>
-      <Box flexDirection="row" alignItems="center" gap="sm">
-        {fixedEl}
+      <Box flexDirection="row" alignItems="center" gap="md">
         {stepEl}
         {agentsEl}
       </Box>

@@ -96,14 +96,19 @@ function stepMark(step: Step): MarkKind {
   return step.status
 }
 
-function agentText(step: Step, agents: AgentRow[], lang: Lang): string {
-  const on = agents.filter(agent => agent.stepId === step.id && agent.status === 'running').sort((x, y) => y.startedAt - x.startedAt)
+/** Running agents of a list as one line: "sonnet · Edit a.ts" for one, "2 agents · Edit a.ts" for several; empty when none run. */
+export function runningAgentsText(agents: AgentRow[], lang: Lang): string {
+  const on = agents.filter(agent => agent.status === 'running').sort((x, y) => y.startedAt - x.startedAt)
   const newest = on[0]
   if (newest === undefined) return ''
   const tool = newest.currentTool === undefined ? '' : clean(newest.currentTool)
   const lead = on.length > 1 ? MESSAGES[lang].agents(on.length) : newest.model === undefined ? '' : shortModel(newest.model)
 
   return [lead, tool].filter(part => part !== '').join(' · ')
+}
+
+function agentText(step: Step, agents: AgentRow[], lang: Lang): string {
+  return runningAgentsText(agents.filter(agent => agent.stepId === step.id), lang)
 }
 
 function stepLine(step: Step, now: number, agents: AgentRow[], lang: Lang): StepLine {

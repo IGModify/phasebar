@@ -1,9 +1,10 @@
 import type { Task } from '../types'
-import { activeStep, nextOpenStep } from './engine'
+import { segmentTones } from './barSvg'
+import type { SegmentTone } from './barSvg'
 
-// Pure drawing of the phased bar for the terminal: styled runs of block characters, colours as
-// theme keys (never hex), so the bar follows the person's theme. One capsule per phase, width
-// proportional to its step count (at least one cell per step), one blank cell between capsules.
+// Pure drawing of the step bar for the terminal: styled runs of one '━' per step (a space between phases),
+// colours as theme keys (never hex), so the bar follows the person's theme. Done steps are dim default text,
+// pending ones a faint gray, the active one the accent, waiting amber, failed red, a finished task all green.
 
 /** The theme keys the bar uses. All are `ThemeKey`s of claude-code. */
 export type BarColor = 'permission' | 'warning' | 'error' | 'success' | 'inactive'
@@ -12,16 +13,15 @@ export type Segment = {
   text: string
   color?: BarColor
   dim?: boolean
-  /** The shimmer cell: drawn brighter (bold). */
-  bright?: boolean
 }
 
-export const FILLED = '█'
-export const EMPTY = '░'
-export const ACTIVE = '▓'
-export const SWEEP = '▒'
+export const STEP = '━'
+/** Shortest span of the bar in cells (capped by the width): a short plan stretches to this. Not the row's MIN_BAR_CELLS (its minimum box). */
+export const MIN_BAR_SPAN_CELLS = 12
+/** The active step's pulse: dim for the second half of this many frames (10 frames a second: 1.4 s). */
+export const PULSE_FRAMES = 14
 
-type Cell = { char: string; color?: BarColor; dim?: boolean; bright?: boolean }
+type Cell = { char: string; color?: BarColor; dim?: boolean }
 
 /** Cells per phase: proportional to `counts`, summing to `room` (every phase keeps at least one cell). */
 export function allocateCells(counts: number[], room: number): number[] {
@@ -49,13 +49,14 @@ export function allocateCells(counts: number[], room: number): number[] {
   return widths
 }
 
-/** Filled cells of a capsule `width` wide with `done` of `count` steps done: never 0 for some done, never full for some open. */
-export function filledCells(width: number, done: number, count: number): number {
-  if (done <= 0) return 0
-  if (done >= count) return width
-  if (width <= 1) return done * 2 >= count ? width : 0
 
-  return Math.min(Math.max(Math.round((width * done) / count), 1), width - 1)
+const TONE_STYLE: Record<SegmentTone, Pick<Cell, 'color' | 'dim'>> = {
+  done: { dim: true },
+  pending: { color: 'inactive', dim: true },
+  active: { color: 'permission' },
+  waiting: { color: 'warning' },
+  error: { color: 'error' },
+  finished: { color: 'success' },
 }
 
 function merge(cells: Cell[]): Segment[] {
@@ -63,13 +64,12 @@ function merge(cells: Cell[]): Segment[] {
   let last: Cell | null = null
   for (const cell of cells) {
     const prev = runs[runs.length - 1]
-    if (prev !== undefined && last !== null && last.color === cell.color && last.dim === cell.dim && last.bright === cell.bright) {
+    if (prev !== undefined && last !== null && last.color === cell.color && last.dim === cell.dim) {
       prev.text += cell.char
     } else {
       const run: Segment = { text: cell.char }
       if (cell.color !== undefined) run.color = cell.color
       if (cell.dim === true) run.dim = true
-      if (cell.bright === true) run.bright = true
       runs.push(run)
     }
     last = cell
@@ -78,82 +78,73 @@ function merge(cells: Cell[]): Segment[] {
   return runs
 }
 
-/**
- * The bar as styled runs, `opts.width` cells wide (with fewer cells than phases plus steps the
- * minimum wins). No plan: a thin strip of `░` of the same width.
- */
-/** Cells of a capsule per frame step; the sweep leaves this many empty cells before it comes round again. */
-export const SWEEP_PAUSE = 3
+/** One cell for several steps (a bar too narrow for one cell each): the most telling tone wins. */
+function groupTone(tones: SegmentTone[]): SegmentTone {
+  for (const tone of ['error', 'waiting', 'active'] as const) if (tones.includes(tone)) return tone
+  if (tones.every(tone => tone === tones[0])) return tones[0] ?? 'pending'
 
-/**
- * Position (0-based, from the capsule's left) of the shimmer cell at `frame`, or null while it is in its
- * pause. It moves one cell per frame from the right end to the left: leftward, like the desktop shimmer.
- */
-export function sweepCell(width: number, frame: number): number | null {
-  if (width <= 0) return null
-  const step = ((Math.floor(frame) % (width + SWEEP_PAUSE)) + width + SWEEP_PAUSE) % (width + SWEEP_PAUSE)
-  const at = width - 1 - step
+  return 'pending'
+}
 
-  return at >= 0 ? at : null
+/** Whether the pulse is in its dim half at `frame`. */
+function pulseDim(frame: number): boolean {
+  return ((Math.floor(frame) % PULSE_FRAMES) + PULSE_FRAMES) % PULSE_FRAMES >= PULSE_FRAMES / 2
 }
 
 /**
- * `opts.frame` (only given while the task runs and the shimmer is on) makes one cell of the active phase's
- * capsule brighter; the glyph count, so the width, never changes. Left out: the bar is still.
+ * The bar as styled runs, at most `opts.width` cells wide: one `━` per step and a blank cell between phases. A plan
+ * with more steps than fit shares the cells between the phases in proportion (a cell then stands for several
+ * steps). No plan: a flat strip of `━`, as long as a short plan's bar (`MIN_BAR_SPAN_CELLS`, at most the width). `opts.frame` (only given while the task runs and the
+ * shimmer is on) dims the active step in the second half of a 1.4 s pulse; the glyph count never changes.
  */
 export function terminalBar(task: Task, opts: { width: number; frame?: number }): Segment[] {
   const width = Math.max(Math.floor(opts.width), 1)
   const phases = task.status === 'noPlan' ? [] : task.phases.filter(phase => phase.steps.length > 0)
-  if (phases.length === 0) return merge(Array.from({ length: width }, () => ({ char: EMPTY, color: 'inactive' as const })))
+  if (phases.length === 0) return merge(Array.from({ length: Math.min(width, MIN_BAR_SPAN_CELLS) }, () => ({ char: STEP, ...TONE_STYLE.pending })))
 
-  const paused = task.status === 'paused'
-  const finished = task.status === 'done'
-  const awaiting = task.status === 'awaitingInput'
-  const stalled = task.status === 'stalled'
-  const marked = task.status === 'yourTurn' ? nextOpenStep(task) : paused ? (activeStep(task) ?? nextOpenStep(task)) : activeStep(task)
-  const fillColor: BarColor = finished ? 'success' : 'permission'
-  const markColor: BarColor = awaiting || stalled ? 'warning' : finished ? 'success' : 'permission'
-  const widths = allocateCells(
-    phases.map(phase => phase.steps.length),
-    width - (phases.length - 1),
-  )
-
-  const live = task.status === 'running' || task.status === 'stalled'
-  const markedFlat = activeStep(task)
+  const tones = segmentTones(task)
+  const total = phases.reduce((sum, phase) => sum + phase.steps.length, 0)
+  const fits = total + phases.length - 1 <= width
+  const widths = fits
+    ? phases.map(phase => phase.steps.length)
+    : allocateCells(
+        phases.map(phase => phase.steps.length),
+        width - (phases.length - 1),
+      )
+  const pulse = opts.frame !== undefined && (task.status === 'running' || task.status === 'stalled') && pulseDim(opts.frame)
   const cells: Cell[] = []
+  // A short plan (one cell per step would leave the bar under MIN_BAR_SPAN_CELLS): stretch every step to 2+ cells,
+  // one blank between steps, two between phases. Skipped when the width cannot hold 2 cells per step plus the gaps.
+  const target = Math.min(MIN_BAR_SPAN_CELLS, width)
+  if (fits && total + phases.length - 1 < target) {
+    const budget = target - ((total - phases.length) + 2 * (phases.length - 1))
+    if (budget >= 2 * total) {
+      let index = 0
+      phases.forEach((phase, p) => {
+        if (p > 0) cells.push({ char: ' ' }, { char: ' ' })
+        phase.steps.forEach((s, j) => {
+          if (j > 0) cells.push({ char: ' ' })
+          const cellsHere = Math.floor(((index + 1) * budget) / total) - Math.floor((index * budget) / total)
+          const tone = tones.get(s.id) ?? 'pending'
+          for (let c = 0; c < cellsHere; c += 1) cells.push({ char: STEP, ...TONE_STYLE[tone], ...(pulse && tone === 'active' ? { dim: true } : {}) })
+          index += 1
+        })
+      })
+
+      return merge(cells)
+    }
+  }
   phases.forEach((phase, p) => {
     if (p > 0) cells.push({ char: ' ' })
     const w = widths[p] ?? 1
     const count = phase.steps.length
-    const done = phase.steps.filter(step => step.status === 'done').length
-    const failed = phase.steps.some(step => step.status === 'error')
-    const filled = finished ? w : filledCells(w, done, count)
-    const style = (color: BarColor): Pick<Cell, 'color' | 'dim'> => {
-      if (paused) return { dim: true }
-      if (failed) return { color: 'error' }
-
-      return { color }
+    for (let c = 0; c < w; c += 1) {
+      const from = Math.floor((c * count) / w)
+      const to = Math.max(Math.floor(((c + 1) * count) / w), from + 1)
+      const tone = groupTone(phase.steps.slice(from, to).map(step => tones.get(step.id) ?? 'pending'))
+      const style = TONE_STYLE[tone]
+      cells.push({ char: STEP, ...style, ...(pulse && tone === 'active' ? { dim: true } : {}) })
     }
-    const row: Cell[] = Array.from({ length: w }, (_, c) =>
-      c < filled ? { char: FILLED, ...style(fillColor) } : { char: EMPTY, ...style('inactive') },
-    )
-    phase.steps.forEach((step, j) => {
-      const isMark = marked !== null && step.id === marked.id && step.status !== 'done'
-      const isError = step.status === 'error'
-      if (!isMark && !isError) return
-      const at = Math.min(Math.floor(((j + 0.5) * w) / count), w - 1)
-      row[at] = { char: ACTIVE, ...style(isError ? 'error' : markColor) }
-    })
-    if (opts.frame !== undefined && live && markedFlat !== null && phase.steps.some(step => step.id === markedFlat.id)) {
-      const at = sweepCell(w, opts.frame)
-      const cell = at === null ? undefined : row[at]
-      if (at !== null && cell !== undefined) {
-        // An empty cell turns denser and takes the accent; a filled one is drawn bold. The glyph count is unchanged.
-        const empty = cell.char === EMPTY
-        row[at] = { ...cell, char: empty ? SWEEP : cell.char, ...(empty && cell.color !== 'error' ? { color: 'permission' as const } : {}), bright: true }
-      }
-    }
-    cells.push(...row)
   })
 
   return merge(cells)

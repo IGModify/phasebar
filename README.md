@@ -7,20 +7,20 @@
 
 # phasebar
 
-**A phased progress bar above the prompt, for plans and subagents.**
+**A phased progress bar above the prompt, for task lists, plans and subagents.**
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-2F6FEB?style=flat-square)
 ![Claude Code mod](https://img.shields.io/badge/Claude%20Code-mod-555?style=flat-square)
-![Version 0.2.0](https://img.shields.io/badge/version-0.2.0-555?style=flat-square)
+![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-555?style=flat-square)
 
 </div>
 
-phasebar turns the plan you approve in plan mode into a bar you can read at a glance, in the desktop app and in the terminal. It needs nothing from the model: it reads the plan and the subagent events Claude Code already produces.
+phasebar turns the model's task list into a bar you can read at a glance, in the desktop app and in the terminal. It needs nothing from the model and no plan mode: it reads the task calls and subagent events Claude Code already produces. A plan you approve in plan mode is the fallback when there is no task list.
 
-- **Phases and steps.** Plan headings become phases, bullets become steps, one capsule per phase.
-- **Subagents on steps.** A subagent is bound to a step when its description equals the step title.
+- **Phases and steps.** Task list items become steps; in an approved plan, headings become phases and bullets become steps. Each step is one flat 3 px segment, with a wider gap between phases and a muted `done/total` count (for example `2/4`) on the right.
+- **Subagents on steps.** A subagent is bound to a step when its description equals the step title exactly.
 - **Honest states.** Running, your turn, waiting for input, stalled, error, stopped, done.
-- **Quiet motion.** A shimmer on the active segment and a spring when a step completes; both off under reduced motion.
+- **Quiet motion.** A calm opacity pulse on the active segment while it runs; off under reduced motion. Colour only says state.
 
 The UI ships in 10 languages; pick one with the `language` setting (English by default).
 
@@ -36,11 +36,11 @@ The UI ships in 10 languages; pick one with the `language` setting (English by d
 | Running | the active step title | An agent or the main session is working on a step. |
 | Your turn | `Your turn · <next step>` | The turn ended; the next open step is yours to start. |
 | Waiting for input | `Waiting for input` | Claude is waiting for your answer or a permission. |
-| Stalled | `waiting · <step>` | The active step has been silent past `stallSeconds`; the shimmer slows down. |
+| Stalled | `waiting · <step>` | The active step has been silent past `stallSeconds`; the pulse slows down. |
 | Error | `Error · <step>` | A step's agent failed. |
-| Stopped | `Stopped` | The run was interrupted; the bar is dimmed. |
-| Done | none | Full green bar and a check; the text is left out on purpose. |
-| No plan | the current activity | A thin activity strip until a plan arrives. |
+| Stopped | `Stopped` | The run was interrupted; every segment turns gray. |
+| Done | none | Every segment green and a check; the text and the count are left out on purpose. |
+| No plan | the current activity | A thin activity strip (for example `sonnet · Edit a.ts` or `2 agents · Read b.ts`) while subagents run and there is no task list or plan. With `showAgents` off it shows only the count. |
 
 ## Expanded view
 
@@ -60,16 +60,14 @@ Press the chevron on the row to open the phase list. Only the active phase lists
 
 | Moment | Motion |
 | --- | --- |
-| Running | Shimmer sweeps leftward across the active segment, 1.6 s per pass. |
-| Stalled | The same shimmer, slowed to 3.2 s. |
-| Step completes | The segment fill springs to its new width in 400 ms. |
-| Done | The bar fades to green in 600 ms, then the check is drawn with a stroke. |
+| Running | The active segment fades from full to 45% opacity and back, 1.4 s per cycle. |
+| Stalled | The same pulse, slowed to 2.4 s; the segment stays blue. |
 
-Under `prefers-reduced-motion`, or with `shimmer` off, the bar does not animate: fills just snap, and the shimmer is not drawn.
+Nothing else moves. Under `prefers-reduced-motion`, or with `shimmer` off, the bar is still.
 
 ## Terminal
 
-The terminal surface draws the same bar with block characters and your terminal theme's colors. Filled cells are `█`, empty cells `░`, the step marker `▓`, and the shimmer is a single moving cell.
+The terminal surface draws the same bar with characters and your terminal theme's colors: one `━` per step, a blank cell between phases, done steps dim, the active step in the accent color (amber on your turn or when waiting, red on error, all green when done), pending steps faint, and the same `done/total` count. The pulse dims the active step.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/terminal-dark.svg">
@@ -80,16 +78,18 @@ The terminal surface draws the same bar with block characters and your terminal 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/flow-dark.svg">
-  <img src="assets/flow-light.svg" alt="Plan mode, approved plan, phases and steps, subagents matched by title, the bar">
+  <img src="assets/flow-light.svg" alt="Task list or approved plan, phases and steps, subagents matched by title, the bar">
 </picture>
 
-1. In plan mode, Claude writes a plan and you approve it.
-2. Each `##` heading becomes a phase and each bullet under it a step.
-3. A subagent is bound to a step when its `description` equals the step title exactly.
-4. Helper agents, whose description matches no step, take no step; they appear as agent rows.
-5. These plan sections are skipped: Context, Verification, Doğrulama, Kullanıcı kontrolleri, Manual checks, Notlar.
+1. Default source: the model's task list, read from tool calls Claude already makes. Desktop app: `mcp__ccd_turn__update_plan` and `mcp__ccd_turn__wrap_up`. Terminal: `TodoWrite`, or `TaskCreate` and `TaskUpdate`. Task calls inside subagent results count too.
+2. Fallback: a plan you approve in plan mode builds the bar only when the session has no task list. A later task list takes over.
+3. For an approved plan, each `##` heading becomes a phase and each bullet under it a step.
+4. A subagent is bound to a step when its `description` equals the step title exactly. On a task-list bar, an agent that matches no step binds to none, because the model drives the list itself. Plan-mode bars keep an order fallback.
+5. Helper agents, whose description matches no step, take no step; they appear as agent rows.
+6. With neither a task list nor a plan, a thin activity strip shows while subagents run.
+7. These plan sections are skipped: Context, Verification, Doğrulama, Kullanıcı kontrolleri, Manual checks, Notlar.
 
-This is layer 1. It adds no tokens to your requests.
+This is layer 1. It only reads calls that are already made, so it adds no tokens to your requests.
 
 ## Install
 
@@ -112,20 +112,20 @@ In the desktop app, where `/plugin` does not run: click + next to the prompt box
 | --- | --- | --- |
 | `language` | `en` | Language of the bar, status texts and slash commands: `en` English, `tr` Turkish, `es` Spanish, `zh` Simplified Chinese, `ja` Japanese, `de` German, `ru` Russian, `fr` French, `pt` Brazilian Portuguese, `ko` Korean. An unknown value falls back to `en`. |
 | `reporting` | off | Layer 2: lets the model report its own plan and steps through the `progress` tool. |
-| `shimmer` | on | Shimmer animation on the active segment. Stays off under reduced motion. |
+| `shimmer` | on | Calm opacity pulse on the active segment. Stays off under reduced motion. |
 | `showAgents` | on | Shows subagent rows, agent info on step rows, and the agent count. |
 | `doneSeconds` | 60 | Seconds a finished bar stays visible (0 to 86400). 0 keeps it until the next message. |
 | `stallSeconds` | 60 | Seconds of silence before the bar shows "waiting" (minimum 10; at most 30 in the last phase). |
 
 ## Commands
 
-- `/phasebar`: hide or show the bar.
+- `/phasebar`: hide or show the bar and the activity strip.
 - `/phasebar-clear`: remove the bar and the subagent rows.
 - `/phasebar-report`: turn layer 2 reporting on or off for this session.
 
 ## Layer 2: model reporting
 
-Layer 1 needs nothing from the model: it reads plans and subagent events. Layer 2 is optional and off by default. When on, the main session gets a `progress` tool (seen by the model as `mcp__phasebar__progress`) to report its plan and steps. This costs roughly 200 tokens per request.
+Layer 1 needs nothing from the model: it reads task lists, plans and subagent events. Layer 2 is optional and off by default. When on, the main session gets a `progress` tool (seen by the model as `mcp__phasebar__progress`) to report its plan and steps. This costs roughly 200 tokens per request.
 
 ## License
 

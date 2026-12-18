@@ -1,5 +1,6 @@
 import type { AgentRow, Attempt, EarlyReport, Step, Task, TaskStatus } from '../types'
 import type { ParsedPlan } from './plan'
+import type { TaskListState } from './taskList'
 
 // Pure state engine. No I/O, no clock, no try/catch: the hook layer catches and reports errors.
 
@@ -10,12 +11,27 @@ export type CoreState = {
   activity: string | null
   /** Reports that arrived before their spawn (session-only, never restored); applied when the spawn lands. */
   earlyReports?: EarlyReport[]
+  /** The session's task list (the default source of the bar); absent or null when there is none. */
+  taskList?: TaskListState | null
 }
 
 const EARLY_REPORT_CAP = 20
+/** Finished agent rows kept that belong to no step (agents of a session without a task); the oldest go first. */
+const UNBOUND_FINISHED_CAP = 20
+
+/** Drops the oldest finished rows that no step claimed, past the cap; running rows and step rows stay. */
+function capUnbound(agents: AgentRow[]): AgentRow[] {
+  const unbound = agents.filter(agent => agent.status !== 'running' && agent.stepId === undefined)
+  if (unbound.length <= UNBOUND_FINISHED_CAP) return agents
+  const drop = new Set(unbound.slice(0, unbound.length - UNBOUND_FINISHED_CAP))
+
+  return agents.filter(agent => !drop.has(agent))
+}
 
 export type CoreEvent =
   | { type: 'plan'; plan: ParsedPlan; at: number }
+  /** The task list changed; `null` = it is gone. `fallbackTitle` names a list that has no title (the localized "Tasks"). */
+  | { type: 'taskList'; list: TaskListState | null; fallbackTitle?: string; at: number }
   | { type: 'spawn'; agentId: string; description: string; subagentType: string; model?: string; at: number }
   | { type: 'report'; agentId: string; status: 'completed' | 'failed' | 'stopped'; at: number }
   | { type: 'tool'; agentId?: string; label: string; at: number }
@@ -290,6 +306,66 @@ function revise(task: Task, agents: AgentRow[], plan: ParsedPlan, at: number): {
   return { task: next, agents: nextAgents }
 }
 
+const DEFAULT_LIST_TITLE = 'Tasks'
+
+function sameList(a: TaskListState | null | undefined, b: TaskListState | null | undefined): boolean {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+}
+
+function listPlan(list: TaskListState, fallback: string): ParsedPlan {
+  const title = list.title ?? fallback
+
+  return { title, fullTitle: title, phases: [{ title, steps: list.items.map(item => ({ id: '', title: item.title })) }] }
+}
+
+/**
+ * Brings the steps' statuses in line with the list, item by item (steps in list order; flagged leftovers skipped).
+ * A done step stays done. Active starts a main-session attempt, done closes it. Pending takes an active step back only
+ * when no sub-agent is still running on it.
+ */
+function applyListStatuses(task: Task, list: TaskListState, at: number): Task {
+  const items = list.items
+  let index = 0
+
+  return mapSteps(task, step => {
+    if (step.removedInRevision === true) return step
+    const item = items[index]
+    index += 1
+    if (item === undefined || step.status === 'done') return step
+    if (item.status === 'done') return closeStep(step, 'done', at)
+    if (item.status === 'active') return step.status === 'active' ? step : startStep(step, at)
+    if (step.status !== 'active') return step
+    if ((step.attemptLog ?? []).some(a => a.status === 'running' && a.agentId !== MAIN_AGENT)) return step
+    const attemptLog = (step.attemptLog ?? []).map((a): Attempt => (a.status === 'running' ? { ...a, status: 'stopped', endedAt: at } : a))
+
+    return { ...step, status: 'pending', attemptLog }
+  })
+}
+
+function onTaskList(state: CoreState, event: Extract<CoreEvent, { type: 'taskList' }>): CoreState {
+  const { list } = event
+  const task = state.task
+  if (list === null || list.items.length === 0) {
+    const bare: CoreState = { ...state, taskList: null }
+    if (task === null || task.source !== 'taskList' || task.status === 'done') return bare
+
+    return { ...bare, task: null, agents: [], activity: null }
+  }
+  if (task !== null && task.source === 'taskList' && task.status === 'done' && sameList(state.taskList, list)) return state
+
+  const plan = listPlan(list, event.fallbackTitle ?? DEFAULT_LIST_TITLE)
+  let next: { task: Task; agents: AgentRow[] }
+  if (task !== null && task.status !== 'done' && sharesTitle(task, plan)) {
+    const revised = revise(task, state.agents, plan, event.at)
+    next = { task: { ...revised.task, title: plan.title }, agents: revised.agents }
+  } else {
+    next = { task: newTask(plan, event.at), agents: [] }
+  }
+  const built = applyListStatuses({ ...next.task, source: 'taskList' }, list, event.at)
+
+  return { ...state, task: built, agents: next.agents, taskList: list, activity: null }
+}
+
 function onPlan(state: CoreState, event: Extract<CoreEvent, { type: 'plan' }>): CoreState {
   const task = state.task
   if (task !== null && task.status !== 'done' && sharesTitle(task, event.plan)) {
@@ -314,8 +390,9 @@ function pickStep(task: Task, description: string): Claim | null {
     const byTitle = open.find(matches) ?? steps.find(step => step.status === 'active' && matches(step))
     if (byTitle) return { step: byTitle, mode: 'title' }
   }
-  // Order fallback is only allowed while no agent in this task has matched by title.
-  if (task.matchMode !== 'title') {
+  // Order fallback is only allowed while no agent in this task has matched by title, and never for a
+  // task-list task: there the main model drives step status itself, so a helper agent must not claim a step.
+  if (task.source !== 'taskList' && task.matchMode !== 'title') {
     const first = open[0]
     if (first) return { step: first, mode: 'order' }
   }
@@ -361,7 +438,7 @@ function onSpawn(state: CoreState, event: Extract<CoreEvent, { type: 'spawn' }>)
   if (event.model !== undefined) row.model = event.model
   if (stepId !== undefined) row.stepId = stepId
 
-  const spawned: CoreState = { ...state, task, agents: [...state.agents, row] }
+  const spawned: CoreState = { ...state, task, agents: capUnbound([...state.agents, row]) }
   const early = state.earlyReports?.find(item => item.agentId === event.agentId)
   if (early === undefined) return spawned
 
@@ -590,7 +667,12 @@ function onRestore(state: CoreState, event: Extract<CoreEvent, { type: 'restore'
 function apply(state: CoreState, event: Exclude<CoreEvent, { type: 'tick' }>): CoreState {
   switch (event.type) {
     case 'plan':
-      return onPlan(state, event)
+      // A task list already draws the bar: a plan-mode plan only builds one while there is no list.
+      if (state.task?.source === 'taskList' && state.task.status !== 'done') return state
+      // A plan that replaces a finished list's bar also forgets that list, so the next list starts fresh.
+      return onPlan(state.taskList == null ? state : { ...state, taskList: null }, event)
+    case 'taskList':
+      return onTaskList(state, event)
     case 'spawn':
       return onSpawn(state, event)
     case 'report':
@@ -607,8 +689,9 @@ function apply(state: CoreState, event: Exclude<CoreEvent, { type: 'tick' }>): C
       return onRestore(state, event)
     case 'clear':
       {
-      const { earlyReports: _drop, ...bare } = state
+      const { earlyReports: _drop, taskList: _list, ...bare } = state
       void _drop
+      void _list
 
       return { ...bare, task: null, agents: [], activity: null }
     }

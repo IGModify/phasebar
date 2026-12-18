@@ -1,6 +1,6 @@
 {
   "name": "phasebar",
-  "description": "phasebar: a phased progress bar above the Claude Code prompt for plans and subagents.",
+  "description": "phasebar: a phased progress bar above the Claude Code prompt for task lists, plans and subagents.",
   "owner": {
     "name": "IGModify"
   },
@@ -8,7 +8,7 @@
     {
       "name": "phasebar",
       "source": "./",
-      "description": "Phased progress bar above the prompt for plans and subagents."
+      "description": "Phased progress bar above the prompt for task lists, plans and subagents."
     }
   ]
 }

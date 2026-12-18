@@ -2,11 +2,13 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderElement, RenderInput, Timer } from 'claude-code'
 
 import type { AgentRow, EarlyReport, Task } from '../types'
-import { loadOverride, parseStored, persist, report, safely, saveOverride, summaryLine, toolLabel } from './bridge'
+import { loadOverride, parseStored, persist, report, safely, saveOverride, stripText, summaryLine, toolLabel } from './bridge'
 import { MESSAGES } from './i18n'
 import { checkModelAction, checkModelPlan, progress, reduce } from './engine'
 import type { CoreEvent, CoreState } from './engine'
 import { parsePlan } from './plan'
+import { applyTaskCalls, applyTaskListResult, readTaskCalls } from './taskList'
+import type { TaskListState, TaskListUpdate } from './taskList'
 import { RULE_TEXT, SECTION_ID, TOOL_DESCRIPTION, TOOL_FULL_NAME, TOOL_NAME, TOOL_SCHEMA, parseReport } from './report'
 import { expandedView, terminalExpandedView } from './expanded'
 import { compactRow } from './row'
@@ -24,6 +26,9 @@ const lastEventAt = atom(lastEventAtRef, 0)
 /** Session-only: reports that beat their spawn (see engine onReport). */
 const earlyReportsRef = { plugin: 'phasebar', key: 'earlyReports' } as const
 const earlyReports = atom(earlyReportsRef, [] as EarlyReport[])
+/** The session's task list (see taskList.ts); persisted with the task. */
+const taskListRef = { plugin: 'phasebar', key: 'taskList' } as const
+const taskList = atom(taskListRef, null as TaskListState | null)
 const isHidden = atom({ plugin: 'phasebar', key: 'isHidden' } as const, false)
 const isExpanded = atom({ plugin: 'phasebar', key: 'isExpanded' } as const, false)
 const reportingOverride = atom(
@@ -59,6 +64,7 @@ async function readAtoms($: EngineInterface): Promise<CoreState> {
     lastEventAt: await read($, lastEventAt),
     activity: await read($, activity),
     earlyReports: await read($, earlyReports),
+    taskList: await read($, taskList),
   }
 }
 
@@ -78,6 +84,7 @@ async function writeCore($: EngineInterface, before: CoreState, after: CoreState
     if (before.lastEventAt !== after.lastEventAt) await $.state.set(lastEventAtRef, after.lastEventAt)
     if (before.activity !== after.activity) await $.state.set(activityRef, after.activity)
     if (before.earlyReports !== after.earlyReports) await $.state.set(earlyReportsRef, after.earlyReports ?? [])
+    if ((before.taskList ?? null) !== (after.taskList ?? null)) await $.state.set(taskListRef, after.taskList ?? null)
   } catch (error) {
     // A half-published state: drop the cache so the next job reloads what the atoms really hold.
     cache = null
@@ -224,20 +231,38 @@ async function onDoneChange($: EngineInterface, draft: Draft, before: CoreState,
   }
 }
 
+/** One event through read -> reduce -> write. Chain only: call it from inside `enqueue`. */
+async function dispatchNow($: EngineInterface, draft: Draft): Promise<void> {
+  const at = await $.clock.now()
+  const before = await readCore($)
+  const after = reduce(before, { ...draft, at })
+  if (after === before) return
+  await writeCore($, before, after)
+  syncTimer($, after)
+  syncMotion($, after)
+  // Tool labels and stall ticks are transient: not worth a store write.
+  // A new plan (or a task list that builds a bar) brings a closed bar back.
+  if (draft.type === 'plan' || (draft.type === 'taskList' && draft.list !== null)) await update($, isHidden, () => false)
+  if (draft.type !== 'tool' && draft.type !== 'tick') await persist($, await currentSessionId($), after)
+  await onDoneChange($, draft, before, after, at)
+}
+
 function dispatch($: EngineInterface, draft: Draft): Promise<void> {
+  return enqueue(() => dispatchNow($, draft))
+}
+
+/**
+ * The task tools that change the session's list from the main session. A sub-agent's TaskCreate and TaskUpdate
+ * reach the list through the `taskCalls` of its `Agent` result instead.
+ */
+const MAIN_LIST_TOOLS: ReadonlySet<string> = new Set(['mcp__ccd_turn__update_plan', 'mcp__ccd_turn__wrap_up', 'TodoWrite', 'TaskCreate', 'TaskUpdate'])
+
+/** Reads the list inside the chain, so two quick task calls never work from the same stale list, and dispatches the result. */
+function applyToList($: EngineInterface, compute: (prev: TaskListState | null) => TaskListUpdate): Promise<void> {
   return enqueue(async () => {
-    const at = await $.clock.now()
-    const before = await readCore($)
-    const after = reduce(before, { ...draft, at })
-    if (after === before) return
-    await writeCore($, before, after)
-    syncTimer($, after)
-    syncMotion($, after)
-    // Tool labels and stall ticks are transient: not worth a store write.
-    // A new plan brings a closed bar back.
-    if (draft.type === 'plan') await update($, isHidden, () => false)
-    if (draft.type !== 'tool' && draft.type !== 'tick') await persist($, await currentSessionId($), after)
-    await onDoneChange($, draft, before, after, at)
+    const next = compute((await readCore($)).taskList ?? null)
+    if (next === 'unchanged') return
+    await dispatchNow($, { type: 'taskList', list: next, fallbackTitle: MESSAGES[settings.lang].tasks })
   })
 }
 
@@ -332,7 +357,7 @@ async function runProgress($: EngineInterface): Promise<string> {
   let text: string = MESSAGES[settings.lang].reply.nothing
   await enqueue(async () => {
     const core = await readCore($)
-    if (core.task === null && core.activity === null) return
+    if (core.task === null && stripText(core, true, settings.lang) === null) return
     const hidden = await read($, isHidden)
     await update($, isHidden, () => !hidden)
     text = hidden ? MESSAGES[settings.lang].reply.shown : MESSAGES[settings.lang].reply.hidden
@@ -471,6 +496,19 @@ export const register: Register = (on, options) => {
       })
     }
 
+    if (ran.deny === undefined && ran.isError !== true) {
+      const tool: string = e.tool
+      if (MAIN_LIST_TOOLS.has(tool) && e.agentId === undefined) {
+        const { tool: _tool, agentId: _agent, ...input } = e as Record<string, unknown>
+        void _tool
+        void _agent
+        await safely($, 'taskList', () => applyToList($, prev => applyTaskListResult(prev, tool, input, ran.result)))
+      } else if (tool === 'Agent') {
+        const calls = readTaskCalls(ran.result)
+        if (calls.length > 0) await safely($, 'taskList', () => applyToList($, prev => applyTaskCalls(prev, calls)))
+      }
+    }
+
     return ran
   })
 
@@ -569,7 +607,9 @@ export const register: Register = (on, options) => {
       } else {
         const held = await readAtoms($)
         // showAgents off: no agent row, no step-row agent info, no "N agents" suffix, on any surface.
-        const core = settings.showAgents ? held : { ...held, agents: [] }
+        // The strip text is worked out first, from the full agent list (with showAgents off it is only the count).
+        const activity = stripText(held, settings.showAgents, settings.lang)
+        const core = { ...held, agents: settings.showAgents ? held.agents : [], activity }
         if (e.surface === 'desktop') {
           row = await desktopRow($, e, core)
         } else if (e.surface === 'terminal') {

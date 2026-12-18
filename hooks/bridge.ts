@@ -3,8 +3,10 @@ import type { EngineInterface } from 'claude-code'
 import type { AgentRow, Task } from '../types'
 import { activeStep, nextOpenStep, progress } from './engine'
 import type { CoreState } from './engine'
+import { runningAgentsText } from './expandedData'
 import { MESSAGES } from './i18n'
 import type { Lang } from './i18n'
+import type { TaskItem, TaskListState } from './taskList'
 
 // Helpers between the hooks (register.tsx) and the pure engine. Nothing here denies or rewrites
 // an event; failures are reported through `report` and never thrown out of a hook.
@@ -100,12 +102,36 @@ function isCoreShape(value: unknown): value is CoreState {
   return taskOk && Array.isArray(rec['agents']) && typeof rec['lastEventAt'] === 'number'
 }
 
+const LIST_STATUSES: readonly string[] = ['pending', 'active', 'done']
+
+/** A task list read back from the store, or null when missing or malformed. */
+function parseStoredList(value: unknown): TaskListState | null {
+  if (typeof value !== 'object' || value === null) return null
+  const rec = value as Record<string, unknown>
+  const items = rec['items']
+  if (!Array.isArray(items)) return null
+  const out: TaskItem[] = []
+  for (const raw of items as unknown[]) {
+    if (typeof raw !== 'object' || raw === null) return null
+    const item = raw as Record<string, unknown>
+    const { title, status, id } = item
+    if (typeof title !== 'string' || typeof status !== 'string' || !LIST_STATUSES.includes(status)) return null
+    out.push({ title, status: status as TaskItem['status'], ...(typeof id === 'string' ? { id } : {}) })
+  }
+
+  return typeof rec['title'] === 'string' ? { items: out, title: rec['title'] } : { items: out }
+}
+
 /** A CoreState read back from the store, or null when the value is missing or malformed. */
 export function parseStored(value: unknown): CoreState | null {
   if (!isCoreShape(value)) return null
   const rec = value as CoreState
 
-  return { task: rec.task, agents: rec.agents, lastEventAt: rec.lastEventAt, activity: typeof rec.activity === 'string' ? rec.activity : null }
+  const state: CoreState = { task: rec.task, agents: rec.agents, lastEventAt: rec.lastEventAt, activity: typeof rec.activity === 'string' ? rec.activity : null }
+  const list = parseStoredList(rec.taskList)
+  if (list !== null) state.taskList = list
+
+  return state
 }
 
 /**
@@ -152,6 +178,30 @@ export function agentsPart(agents: AgentRow[], lang: Lang = 'en'): string {
   const tool = withTool?.currentTool !== undefined ? ` (${withTool.currentTool})` : ''
 
   return `${MESSAGES[lang].agents(running.length)}${tool}`
+}
+
+/** The strip text of the running agents: model/tool line, else just their count; empty when none run. */
+function agentStripText(agents: AgentRow[], lang: Lang): string {
+  const count = agents.filter(agent => agent.status === 'running').length
+
+  return count === 0 ? '' : runningAgentsText(agents, lang) || MESSAGES[lang].agents(count)
+}
+
+/**
+ * The text of the no-plan activity strip: the main session's current tool, else the running agents
+ * ("sonnet · Edit", "2 agents · Edit"; with `showAgents` off only the count). Null when neither is there.
+ */
+export function stripText(core: CoreState, showAgents: boolean, lang: Lang = 'en'): string | null {
+  if (core.activity !== null) return core.activity
+  const count = core.agents.filter(agent => agent.status === 'running').length
+  if (count === 0) return null
+
+  return showAgents ? agentStripText(core.agents, lang) : MESSAGES[lang].agents(count)
+}
+
+/** True when the strip text came from the running agents, so the "N agents" suffix would only repeat it. */
+export function isAgentStrip(activity: string | null, agents: AgentRow[], lang: Lang = 'en'): boolean {
+  return activity !== null && activity === agentStripText(agents, lang)
 }
 
 /**
@@ -220,7 +270,7 @@ export function summaryLine(core: CoreState, lang: Lang = 'en'): string | null {
   } else if (core.activity !== null) {
     parts.push(core.activity)
   }
-  const agents = agentsPart(core.agents, lang)
+  const agents = isAgentStrip(core.activity, core.agents, lang) ? '' : agentsPart(core.agents, lang)
   if (agents !== '') parts.push(agents)
 
   return parts.length === 0 ? null : parts.join(' · ')

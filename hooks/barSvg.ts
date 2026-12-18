@@ -1,48 +1,53 @@
 import type { Step, Task } from '../types'
-import { activeStep, nextOpenStep, stepDurationMs } from './engine'
+import { nextOpenStep, stepDurationMs } from './engine'
 import { escapeXml, formatDuration } from './format'
 import { MESSAGES } from './i18n'
 import type { Lang } from './i18n'
 
-// Pure drawing of the phased bar as one SVG document (no scripts; CSS animation and <title> only).
-// One capsule per phase, width proportional to its step count, 2 px gaps; steps are dots.
+// Pure drawing of the step bar as one SVG document (no scripts; one CSS opacity pulse and <title> only).
+// One flat segment per step: 3 px tall, 2 px between steps of a phase, 6 px between phases. Colour only says state.
 
 export type BarTheme = 'light' | 'dark' | 'auto'
 
 export type BarOptions = {
+  /** X */
   width: number
   /** 'auto' emits the light palette plus a `prefers-color-scheme: dark` override. */
   theme: BarTheme
+  /** A calm opacity pulse on the active segment while the task runs; off draws it still. */
   shimmer: boolean
-  /** The time the bar is drawn at; the spring and the done motion run only just after the event that causes them. */
+  /** The time the bar is drawn at (step durations in the tooltips). */
   now: number
   /** Scopes CSS classes, keyframes and ids; set it when several bars share one HTML document. */
   idPrefix?: string
-  /** Root-level tooltip (the counter): shown over the bar outside a step dot. */
+  /** Root-level tooltip (the counter): shown over the bar outside a step. */
   title?: string
   /** Language of the step tooltips; English when left out. */
   lang?: Lang
 }
 
 export const BAR_HEIGHT = 12
+/** Gap between steps of one phase. */
 export const SEGMENT_GAP = 2
-const STRIP_HEIGHT = 4
-const SHIMMER_SECONDS = 1.6
-const SHIMMER_STALLED_SECONDS = 3.2
-/** A segment's fill springs to its new width for this long after a step in it ended. */
-export const SPRING_MS = 400
-/** Spring-like curve; the overshoot stays inside the track because the fill is clipped to it. */
-const SPRING_CURVE = 'cubic-bezier(.34,1.56,.64,1)'
-/** The bar turns green and the check is drawn only this long after the task ended. */
-export const DONE_WINDOW_MS = 1000
-export const GREEN_MS = 600
-export const CHECK_MS = 300
+/** Gap between phases. */
+export const PHASE_GAP = 6
+export const SEGMENT_HEIGHT = 3
+export const SEGMENT_WIDTH = 14
+export const MIN_SEGMENT_WIDTH = 4
+/** Shortest span of the segments incl. gaps: a short plan stretches to this (capped by the box width). */
+export const MIN_BAR_PX = 120
+const SEGMENT_RADIUS = 1
+const PULSE_SECONDS = 1.4
+const PULSE_STALLED_SECONDS = 2.4
 
 export type Palette = {
+  /** Pending steps: the faint hairline. */
   track: string
   pending: string
+  /** Done steps: secondary text gray. */
+  secondary: string
   accent: string
-  /** Dots and rings drawn on top of the accent fill. */
+  /** Marks drawn on top of a filled shape (the check). */
   on: string
   amber: string
   red: string
@@ -54,6 +59,7 @@ export const PALETTES: Record<'light' | 'dark', Palette> = {
   light: {
     track: '#E3E5E9',
     pending: '#B4B9C1',
+    secondary: '#6E7480',
     accent: '#2F6FEB',
     on: '#FFFFFF',
     amber: '#D98200',
@@ -64,6 +70,7 @@ export const PALETTES: Record<'light' | 'dark', Palette> = {
   dark: {
     track: '#3A3D44',
     pending: '#5A5F69',
+    secondary: '#9AA1AD',
     accent: '#5B9DFF',
     on: '#0F1115',
     amber: '#FFB020',
@@ -73,29 +80,82 @@ export const PALETTES: Record<'light' | 'dark', Palette> = {
   },
 }
 
-export type Segment = { x: number; width: number; steps: Step[]; phaseTitle: string }
+/** How a segment is drawn: done, pending (faint), active, waiting (amber), error, finished (green). */
+export type SegmentTone = 'done' | 'pending' | 'active' | 'waiting' | 'error' | 'finished'
+
+export type Segment = { x: number; width: number; step: Step; phaseIndex: number; phaseTitle: string }
+
+export type BarLayout = { segments: Segment[]; segmentWidth: number; width: number }
 
 const fmt = (value: number): string => String(Math.round(value * 100) / 100)
 
-/** Segments of the bar: widths proportional to step counts, `SEGMENT_GAP` between them, total exactly `width`. */
-export function layoutSegments(task: Task, width: number): Segment[] {
+/**
+ * Segments of the bar: `SEGMENT_WIDTH` wide each, `SEGMENT_GAP` between steps, `PHASE_GAP` between phases.
+ * When that would exceed `maxWidth` the segments shrink evenly (down to `MIN_SEGMENT_WIDTH`; below that only
+ * as far as needed to fit); the gaps stay. A short plan stretches so the span is at least `MIN_BAR_PX` (or `maxWidth`).
+ */
+export function layoutBar(task: Task, maxWidth: number): BarLayout {
   const phases = task.phases.filter(phase => phase.steps.length > 0)
   const total = phases.reduce((sum, phase) => sum + phase.steps.length, 0)
-  if (total === 0) return []
-  const room = width - SEGMENT_GAP * (phases.length - 1)
+  if (total === 0) return { segments: [], segmentWidth: 0, width: 0 }
+  const gaps = (total - phases.length) * SEGMENT_GAP + (phases.length - 1) * PHASE_GAP
+  let segmentWidth = SEGMENT_WIDTH
+  if (total * segmentWidth + gaps > maxWidth) {
+    const fit = (maxWidth - gaps) / total
+    segmentWidth = fit >= MIN_SEGMENT_WIDTH ? fit : Math.max(Math.min(fit, MIN_SEGMENT_WIDTH), 1)
+  } else {
+    // A short plan: stretch the segments (gaps fixed) so the whole bar is at least MIN_BAR_PX, never past the box.
+    const target = Math.min(MIN_BAR_PX, maxWidth)
+    if (total * segmentWidth + gaps < target) segmentWidth = (target - gaps) / total
+  }
+  const segments: Segment[] = []
   let x = 0
-
-  return phases.map(phase => {
-    const segmentWidth = (room * phase.steps.length) / total
-    const segment: Segment = { x, width: segmentWidth, steps: phase.steps, phaseTitle: phase.title }
-    x += segmentWidth + SEGMENT_GAP
-
-    return segment
+  phases.forEach((phase, phaseIndex) => {
+    if (phaseIndex > 0) x += PHASE_GAP
+    phase.steps.forEach((step, j) => {
+      if (j > 0) x += SEGMENT_GAP
+      segments.push({ x, width: segmentWidth, step, phaseIndex, phaseTitle: phase.title })
+      x += segmentWidth
+    })
   })
+
+  return { segments, segmentWidth, width: x }
 }
 
+/** The tone of each step of a task, by step id. Stopped: done steps secondary, the rest faint; finished: all green. */
+export function segmentTones(task: Task): Map<string, SegmentTone> {
+  const tones = new Map<string, SegmentTone>()
+  const steps = task.phases.flatMap(phase => phase.steps)
+  const marked = new Set<string>()
+  if (task.status === 'yourTurn') {
+    const next = nextOpenStep(task)
+    if (next !== null) marked.add(next.id)
+  } else {
+    for (const step of steps) if (step.status === 'active') marked.add(step.id)
+    if (marked.size === 0 && task.status === 'awaitingInput') {
+      const next = nextOpenStep(task)
+      if (next !== null) marked.add(next.id)
+    }
+  }
+  const waiting = task.status === 'yourTurn' || task.status === 'awaitingInput'
+  for (const step of steps) {
+    let tone: SegmentTone
+    if (task.status === 'done') tone = 'finished'
+    else if (task.status === 'paused') tone = step.status === 'done' ? 'done' : 'pending'
+    else if (step.status === 'error') tone = 'error'
+    else if (step.status === 'done') tone = 'done'
+    else if (marked.has(step.id)) tone = waiting ? 'waiting' : 'active'
+    else tone = 'pending'
+    tones.set(step.id, tone)
+  }
+
+  return tones
+}
+
+const TONE_CLASS: Record<SegmentTone, string> = { done: 'sd', pending: 'sp', active: 'sa', waiting: 'sw', error: 'se', finished: 'sg' }
+
 function vars(palette: Palette): string {
-  return `--tr:${palette.track};--pe:${palette.pending};--ac:${palette.accent};--on:${palette.on};--am:${palette.amber};--rd:${palette.red};--gn:${palette.green};--gy:${palette.gray}`
+  return `--tr:${palette.track};--se:${palette.secondary};--pe:${palette.pending};--ac:${palette.accent};--on:${palette.on};--am:${palette.amber};--rd:${palette.red};--gn:${palette.green};--gy:${palette.gray}`
 }
 
 function stepTitle(step: Step, now: number, lang: Lang): string {
@@ -108,218 +168,133 @@ function stepTitle(step: Step, now: number, lang: Lang): string {
   return parts.join(' · ')
 }
 
-function styleSheet(p: string, opts: BarOptions, shimmerPx: { from: number; to: number }, seconds: number, extra = ''): string {
-  const light = PALETTES.light
-  const dark = PALETTES.dark
-  const root = opts.theme === 'dark' ? vars(dark) : vars(light)
-  const auto = opts.theme === 'auto' ? `@media (prefers-color-scheme:dark){.${p}{${vars(dark)}}}` : ''
+function styleSheet(p: string, theme: BarTheme, motion = true): string {
+  const root = theme === 'dark' ? vars(PALETTES.dark) : vars(PALETTES.light)
+  const auto = theme === 'auto' ? `@media (prefers-color-scheme:dark){.${p}{${vars(PALETTES.dark)}}}` : ''
 
   return [
     `.${p}{${root}}`,
     auto,
+    `.${p} .sd{fill:var(--se)}`,
+    `.${p} .sp{fill:var(--tr)}`,
     `.${p} .t{fill:var(--tr)}`,
-    `.${p} .f{fill:var(--ac)}`,
+    `.${p} .sa{fill:var(--ac)}`,
+    `.${p} .sw{fill:var(--am)}`,
+    `.${p} .se{fill:var(--rd)}`,
+    `.${p} .sg{fill:var(--gn)}`,
+    `.${p} .ck{fill:none;stroke:var(--on);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}`,
     `.${p} .fg{fill:var(--gn)}`,
-    `.${p} .fy{fill:var(--gy)}`,
-    `.${p} .d{fill:var(--on)}`,
-    `.${p} .n{fill:var(--pe)}`,
-    `.${p} .a{fill:var(--on);stroke:var(--ac);stroke-width:1.6}`,
-    `.${p} .a.am{stroke:var(--am)}`,
-    `.${p} .a.gy{stroke:var(--gy)}`,
     `.${p} .er{fill:var(--rd)}`,
-    `.${p} .dx{fill:var(--ac)}`,
-    `.${p} .dx.fy{fill:var(--gy)}`,
     `.${p} .dc{fill:var(--ac)}`,
     `.${p} .dm{fill:var(--am)}`,
     `.${p} .dg{fill:var(--gy)}`,
-    `.${p} .ck{fill:none;stroke:var(--on);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}`,
-    `.${p} .rs{fill:var(--rd);opacity:.5}`,
-    `.${p} .ac{fill:var(--gy);opacity:.3}`,
-    `.${p} .gm{stop-opacity:${opts.theme === 'dark' ? '.22' : '.4'}}`,
-    auto === '' ? '' : `@media (prefers-color-scheme:dark){.${p} .gm{stop-opacity:.22}}`,
-    `.${p} .pu{animation:${p}pu 1.4s ease-in-out infinite}`,
-    `.${p} .pu.sl{animation-duration:2.4s}`,
-    `.${p} .sh{animation:${p}sh ${seconds}s linear infinite}`,
-    `@keyframes ${p}pu{0%,100%{opacity:1}50%{opacity:.35}}`,
-    `@keyframes ${p}sh{from{transform:translateX(${fmt(shimmerPx.from)}px)}to{transform:translateX(${fmt(shimmerPx.to)}px)}}`,
-    `.${p} .go{animation:${p}go ${GREEN_MS}ms ease-out both}`,
-    `@keyframes ${p}go{from{fill:var(--ac)}to{fill:var(--gn)}}`,
-    `.${p} .ck.dr{animation:${p}dr ${CHECK_MS}ms ease-out both}`,
-    `@keyframes ${p}dr{from{stroke-dasharray:10;stroke-dashoffset:10}to{stroke-dasharray:10;stroke-dashoffset:0}}`,
-    extra,
-    // Reduce motion: no shimmer, pulses, spring, green fade or check draw; the fill just snaps.
-    `@media (prefers-reduced-motion:reduce){.${p} .pu,.${p} .sh{animation:none}.${p} .sh{display:none}.${p} .go,.${p} .ck.dr,.${p} .sp{animation:none}}`,
+    `.${p} .ac{fill:var(--se)}`,
+    ...(motion ? [`.${p} .pu{animation:${p}pu ${PULSE_SECONDS}s ease-in-out infinite}`,
+    `.${p} .pu.sl{animation-duration:${PULSE_STALLED_SECONDS}s}`,
+    `@keyframes ${p}pu{0%,100%{opacity:1}50%{opacity:.45}}`,
+    // Reduce motion: the pulse is off, the bar is still.
+    `@media (prefers-reduced-motion:reduce){.${p} .pu{animation:none}}`] : []),
   ]
     .filter(line => line !== '')
     .join('')
 }
 
-function document(p: string, width: number, height: number, body: string, defs: string, css: string, title = ''): string {
+function document(p: string, width: number, height: number, body: string, css: string, title = ''): string {
   const w = fmt(width)
   const tip = title === '' ? '' : `<title>${escapeXml(title)}</title>`
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" class="${p}" width="${w}" height="${height}" viewBox="0 0 ${w} ${height}">${tip}<defs><style>${css}</style>${defs}</defs>${body}</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" class="${p}" width="${w}" height="${height}" viewBox="0 0 ${w} ${height}">${tip}<defs><style>${css}</style></defs>${body}</svg>`
+}
+
+/** The no-plan activity strip: as long as a short plan's bar, never past `maxWidth`. */
+export function stripWidth(maxWidth: number): number {
+  return Math.floor(Math.max(Math.min(MIN_BAR_PX, maxWidth), 0))
+}
+
+/** The box `barSvg` draws for `task` within `maxWidth`: exactly the span of its segments (or of the strip), so nothing is left empty. */
+export function barBoxWidth(task: Task, maxWidth: number): number {
+  const width = task.status === 'noPlan' ? 0 : layoutBar(task, maxWidth).width
+
+  // Whole pixels: the box never cuts a segment.
+  return Math.ceil((width === 0 ? stripWidth(maxWidth) : width) - 0.001)
 }
 
 /**
- * The spring of one segment: it runs while a step of the segment ended less than SPRING_MS ago, from the
- * fill without those steps. Null otherwise, so later renders draw the end state with no animation (and a
- * revision that adds steps moves the fill back at once: no step just ended). `elapsed` is how far into
- * the 400 ms the render already is, so a re-render in the window carries on instead of replaying.
- */
-function springOf(segment: Segment, done: number, now: number): { fromWidth: number; elapsed: number } | null {
-  let recent = 0
-  let latest = Number.NEGATIVE_INFINITY
-  for (const step of segment.steps) {
-    if (step.status !== 'done' || step.removedInRevision === true || step.endedAt === undefined) continue
-    if (now < step.endedAt || now - step.endedAt >= SPRING_MS) continue
-    recent += 1
-    latest = Math.max(latest, step.endedAt)
-  }
-  if (recent === 0) return null
-
-  return { fromWidth: (segment.width * Math.max(done - recent, 0)) / segment.steps.length, elapsed: now - latest }
-}
-
-/**
- * The phased bar. `noPlan` (or a task without steps) draws a thin activity strip inside the same
- * outer box (`width` x BAR_HEIGHT), so a plan arriving changes the content, not the shape.
+ * The step bar in a box `BAR_HEIGHT` tall and as wide as it draws (`barBoxWidth`): the segments' span, at most `width`.
+ * `noPlan` (or a task without steps) draws a thin flat activity strip of `stripWidth`, so the text after the bar
+ * always follows right behind it.
  */
 export function barSvg(task: Task, opts: BarOptions): string {
   const p = (opts.idPrefix ?? 'pb').replace(/[^a-zA-Z0-9]/g, '') || 'pb'
-  const segments = task.status === 'noPlan' ? [] : layoutSegments(task, opts.width)
+  const layout = task.status === 'noPlan' ? { segments: [] as Segment[], segmentWidth: 0, width: 0 } : layoutBar(task, opts.width)
+  // A whole pixel row: the 3 px lines stay crisp. 5 (not 4.5) puts them on the optical centre of the text's x-height.
+  const y = String(Math.floor((BAR_HEIGHT - SEGMENT_HEIGHT) / 2) + 1)
 
-  if (segments.length === 0) {
-    const y = (BAR_HEIGHT - STRIP_HEIGHT) / 2
+  if (layout.segments.length === 0) {
+    const pulse = opts.shimmer ? ' pu sl' : ''
+    const strip = stripWidth(opts.width)
     const body =
-      `<rect class="t" x="0" y="${fmt(y)}" width="${fmt(opts.width)}" height="${STRIP_HEIGHT}" rx="${STRIP_HEIGHT / 2}"/>` +
-      `<rect class="ac pu sl" x="0" y="${fmt(y)}" width="${fmt(opts.width)}" height="${STRIP_HEIGHT}" rx="${STRIP_HEIGHT / 2}"/>`
+      `<rect class="t" x="0" y="${y}" width="${strip}" height="${SEGMENT_HEIGHT}" rx="${SEGMENT_RADIUS}"/>` +
+      `<rect class="ac${pulse}" x="0" y="${y}" width="${strip}" height="${SEGMENT_HEIGHT}" rx="${SEGMENT_RADIUS}" opacity=".5"/>`
 
-    return document(p, opts.width, BAR_HEIGHT, body, '', styleSheet(p, opts, { from: 0, to: 0 }, SHIMMER_SECONDS), opts.title)
+    return document(p, strip, BAR_HEIGHT, body, styleSheet(p, opts.theme), opts.title)
   }
 
-  const active = activeStep(task)
-  const paused0 = task.status === 'paused'
-  // Static states keep the ring on the step the work stands at, so the current phase stays readable.
-  const ringStep = task.status === 'yourTurn' ? nextOpenStep(task) : paused0 ? (active ?? nextOpenStep(task)) : active
-  const paused = task.status === 'paused'
-  const finished = task.status === 'done'
-  const awaiting = task.status === 'awaitingInput'
+  const tones = segmentTones(task)
+  const lang = opts.lang ?? 'en'
   const live = task.status === 'running' || task.status === 'stalled'
-  const pulsing = live || awaiting
-  const activeIndex = segments.findIndex(segment => active !== null && segment.steps.some(step => step.id === active.id))
-  const shimmerOn = opts.shimmer && live && activeIndex !== -1
-  const seconds = task.status === 'stalled' ? SHIMMER_STALLED_SECONDS : SHIMMER_SECONDS
-  const activeSegment = activeIndex === -1 ? null : (segments[activeIndex] ?? null)
-  const sweep = activeSegment === null ? 0 : activeSegment.width * 0.6
-  const hasError = segments.some(segment => segment.steps.some(step => step.status === 'error'))
-
-  let defs = ''
-  let extra = ''
-  /** ms since the task ended while the done motion may still run, else null. */
-  const doneAge = finished && task.endedAt !== undefined && opts.now >= task.endedAt && opts.now - task.endedAt < DONE_WINDOW_MS ? opts.now - task.endedAt : null
-  if (hasError) {
-    defs += `<pattern id="${p}st" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="rs" width="2.2" height="5"/></pattern>`
-  }
-  if (shimmerOn && activeSegment !== null) {
-    defs +=
-      `<clipPath id="${p}c"><rect x="${fmt(activeSegment.x)}" y="0" width="${fmt(activeSegment.width)}" height="${BAR_HEIGHT}" rx="${BAR_HEIGHT / 2}"/></clipPath>` +
-      `<linearGradient id="${p}g"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" class="gm"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>`
-  }
-
-  const fillClass = finished ? 'f fg' : paused ? 'f fy' : 'f'
+  const pulsing = opts.shimmer && live
   let body = ''
-  segments.forEach((segment, index) => {
-    const count = segment.steps.length
-    const done = segment.steps.filter(step => step.status === 'done').length
-    const failed = segment.steps.some(step => step.status === 'error')
-    const label = escapeXml(segment.phaseTitle)
-    body += `<g><title>${label}</title>`
-    body += `<rect class="t" x="${fmt(segment.x)}" y="0" width="${fmt(segment.width)}" height="${BAR_HEIGHT}" rx="${BAR_HEIGHT / 2}"/>`
-    if (failed) {
-      body += `<rect fill="url(#${p}st)" x="${fmt(segment.x)}" y="0" width="${fmt(segment.width)}" height="${BAR_HEIGHT}" rx="${BAR_HEIGHT / 2}"/>`
+  let phase = -1
+  layout.segments.forEach(segment => {
+    if (segment.phaseIndex !== phase) {
+      if (phase !== -1) body += '</g>'
+      phase = segment.phaseIndex
+      body += `<g><title>${escapeXml(segment.phaseTitle)}</title>`
     }
-    if (done > 0) {
-      const fillWidth = (segment.width * done) / count
-      const rx = fmt(Math.min(BAR_HEIGHT / 2, fillWidth / 2))
-      const spring = springOf(segment, done, opts.now)
-      const green = finished && doneAge !== null && doneAge < GREEN_MS ? ' go' : ''
-      if (spring === null) {
-        body += `<rect class="${fillClass}${green}" x="${fmt(segment.x)}" y="0" width="${fmt(fillWidth)}" height="${BAR_HEIGHT}" rx="${rx}"/>`
-      } else {
-        // The fill is a clipped child so the overshoot never leaves the track. The static width is the end state.
-        defs += `<clipPath id="${p}k${index}"><rect x="${fmt(segment.x)}" y="0" width="${fmt(segment.width)}" height="${BAR_HEIGHT}" rx="${BAR_HEIGHT / 2}"/></clipPath>`
-        extra += `.${p} .s${index}{animation:${p}s${index} ${SPRING_MS}ms ${SPRING_CURVE} ${-spring.elapsed}ms 1 both}@keyframes ${p}s${index}{from{width:${fmt(spring.fromWidth)}px}to{width:${fmt(fillWidth)}px}}`
-        body += `<g clip-path="url(#${p}k${index})"><rect class="${fillClass}${green} sp s${index}" x="${fmt(segment.x)}" y="0" width="${fmt(fillWidth)}" height="${BAR_HEIGHT}" rx="${BAR_HEIGHT / 2}"/></g>`
-      }
-    }
-    if (shimmerOn && index === activeIndex) {
-      body += `<g clip-path="url(#${p}c)"><rect class="sh" x="${fmt(segment.x)}" y="0" width="${fmt(sweep)}" height="${BAR_HEIGHT}" fill="url(#${p}g)"/></g>`
-    }
-    body += '</g>'
-    const slot = segment.width / count
-    segment.steps.forEach((step, j) => {
-      const cx = fmt(segment.x + slot * (j + 0.5))
-      const cy = BAR_HEIGHT / 2
-      const isRing = ringStep !== null && step.id === ringStep.id && step.status !== 'done'
-      let dot: string
-      if (isRing) {
-        const tone = awaiting ? ' am' : paused ? ' gy' : ''
-        const pulse = pulsing ? ` pu${task.status === 'stalled' ? ' sl' : ''}` : ''
-        dot = `<circle class="a${tone}${pulse}" cx="${cx}" cy="${cy}" r="2.8"/>`
-      } else if (step.status === 'done') {
-        const faded = step.removedInRevision === true ? ' opacity=".45"' : ''
-        // A step done out of order can lie beyond its segment's fill: draw it in the fill colour there.
-        const onFill = Number(cx) <= segment.x + (segment.width * done) / count - 2.2
-        dot = `<circle class="${onFill ? 'd' : paused ? 'dx fy' : 'dx'}"${faded} cx="${cx}" cy="${cy}" r="2.2"/>`
-      } else if (step.status === 'error') {
-        dot = `<circle class="er" cx="${cx}" cy="${cy}" r="2.4"/>`
-      } else {
-        dot = `<circle class="n" cx="${cx}" cy="${cy}" r="1.8"/>`
-      }
-      const hit = `<circle fill="#000" fill-opacity="0" cx="${cx}" cy="${cy}" r="${fmt(Math.min(6, slot / 2))}"/>`
-      body += `<g><title>${stepTitle(step, opts.now, opts.lang ?? 'en')}</title>${dot}${hit}</g>`
-    })
+    const tone = tones.get(segment.step.id) ?? 'pending'
+    const pulse = pulsing && tone === 'active' ? ` pu${task.status === 'stalled' ? ' sl' : ''}` : ''
+    const faded = segment.step.removedInRevision === true ? ' opacity=".45"' : ''
+    // Whole pixels too: each edge rounds on its own, so gaps stay 2 px / 6 px and nothing blurs.
+    const left = Math.round(segment.x)
+    const x = String(left)
+    const w = String(Math.max(Math.round(segment.x + segment.width) - left, 1))
+    body +=
+      `<g><title>${stepTitle(segment.step, opts.now, lang)}</title>` +
+      `<rect class="${TONE_CLASS[tone]}${pulse}"${faded} x="${x}" y="${y}" width="${w}" height="${SEGMENT_HEIGHT}" rx="${SEGMENT_RADIUS}"/>` +
+      `<rect fill="#000" fill-opacity="0" x="${x}" y="0" width="${w}" height="${BAR_HEIGHT}"/></g>`
   })
-  if (paused) body = `<g opacity=".55">${body}</g>`
+  body += '</g>'
 
-  const css = styleSheet(p, opts, { from: activeSegment?.width ?? 0, to: -sweep }, seconds, extra)
-
-  return document(p, opts.width, BAR_HEIGHT, body, defs, css, opts.title)
+  return document(p, barBoxWidth(task, opts.width), BAR_HEIGHT, body, styleSheet(p, opts.theme), opts.title)
 }
 
 export const STATUS_DOT_SIZE = 12
 
-/** The status dot, drawn from the same palette as the bar: check when done, red when failed, amber pulse when waiting. */
+/** The status dot, drawn from the same palette as the bar: check when done, red when failed, amber when waiting. Still: no motion. */
 export function statusDotSvg(task: Task, opts: { theme: BarTheme; idPrefix?: string; now?: number }): string {
   const p = (opts.idPrefix ?? 'pd').replace(/[^a-zA-Z0-9]/g, '') || 'pd'
   const c = STATUS_DOT_SIZE / 2
   let body: string
   switch (task.status) {
-    case 'done': {
-      // The check is drawn once, only just after the task ended; later renders show it whole.
-      const age = opts.now !== undefined && task.endedAt !== undefined ? opts.now - task.endedAt : -1
-      // It starts when the last segment's fill has landed (SPRING_MS); a re-render in the window carries on.
-      const style = age >= 0 && age < DONE_WINDOW_MS ? ` class="ck dr" style="animation-delay:${SPRING_MS - age}ms"` : ' class="ck"'
-      body = `<circle class="fg" cx="${c}" cy="${c}" r="${c}"/><path${style} pathLength="10" d="M3.4 6.2l1.8 1.8 3.4-3.6"/>`
+    case 'done':
+      body = `<circle class="fg" cx="${c}" cy="${c}" r="${c}"/><path class="ck" d="M3.4 6.2l1.8 1.8 3.4-3.6"/>`
       break
-    }
     case 'error':
       body = `<circle class="er" cx="${c}" cy="${c}" r="4.5"/>`
       break
     case 'awaitingInput':
-      body = `<circle class="dm pu" cx="${c}" cy="${c}" r="4.5"/>`
+      body = `<circle class="dm" cx="${c}" cy="${c}" r="4.5"/>`
       break
     case 'paused':
       body = `<circle class="dg" opacity=".6" cx="${c}" cy="${c}" r="4.5"/>`
       break
     case 'noPlan':
-      body = `<circle class="dg pu sl" cx="${c}" cy="${c}" r="4.5"/>`
+      body = `<circle class="dg" cx="${c}" cy="${c}" r="4.5"/>`
       break
     default:
       body = `<circle class="dc" cx="${c}" cy="${c}" r="4.5"/>`
   }
-  const css = styleSheet(p, { width: STATUS_DOT_SIZE, theme: opts.theme, shimmer: false, now: 0 }, { from: 0, to: 0 }, SHIMMER_SECONDS)
 
-  return document(p, STATUS_DOT_SIZE, STATUS_DOT_SIZE, body, '', css)
+  return document(p, STATUS_DOT_SIZE, STATUS_DOT_SIZE, body, styleSheet(p, opts.theme, false))
 }

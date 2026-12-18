@@ -54,6 +54,8 @@ export type Task = {
   awaiting?: boolean
   turnEnd?: 'yourTurn' | 'paused'
   stalled?: boolean
+  /** Where the bar came from: the session task list or a plan-mode plan. Missing means 'plan' (data saved before the task list existed). */
+  source?: 'taskList' | 'plan'
 }
 
 export type AgentRow = {
@@ -93,6 +95,8 @@ declare module 'claude-code' {
       reportingOverride: boolean | null
       activity: string | null
       earlyReports: EarlyReport[]
+      /** The session's task list as last read from the model's own task calls; null when there is none. */
+      taskList: { items: { id?: string; title: string; status: 'pending' | 'active' | 'done' }[]; title?: string } | null
       /** Terminal shimmer frame counter: written ~10 times a second, only while the terminal row shows a running task. */
       motionFrame: number
     }
