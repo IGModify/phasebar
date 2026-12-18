@@ -1,6 +1,7 @@
 import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { AgentRow, Task } from '../types'
+import { withAgentSegments } from './engine'
 import { clean, shortTitle } from './format'
 import { displayWidth, worstElapsed, worstWord } from './i18n'
 import type { Lang } from './i18n'
@@ -155,10 +156,12 @@ export function terminalRow(el: TerminalElements, task: Task, agents: AgentRow[]
   const fullTitle = shortTitle(task.title)
   const shown = rowParts(task, agents, opts.activity, lang, opts.expanded === true)
   const parts = opts.expanded === true ? { ...shown, agents: '' } : shown
-  const layout = terminalLayout(task, columns, fullTitle, parts.agents, lang, { fixed: parts.fixed, step: parts.title, elapsed: elapsedText(task, opts.now, lang) })
+  // The bar and the n/m count also draw the unbound agents of the task as segments.
+  const drawn = withAgentSegments(task, agents)
+  const layout = terminalLayout(drawn, columns, fullTitle, parts.agents, lang, { fixed: parts.fixed, step: parts.title, elapsed: elapsedText(task, opts.now, lang) })
   const title = cut(fullTitle, layout.titleCells)
   const stepText = cut(parts.title, layout.stepCells)
-  const segments: Segment[] = terminalBar(task, { width: layout.barWidth, ...(opts.frame === undefined ? {} : { frame: opts.frame }) })
+  const segments: Segment[] = terminalBar(drawn, { width: layout.barWidth, ...(opts.frame === undefined ? {} : { frame: opts.frame }) })
   const mark = markOf(task)
 
   const markEl = (
@@ -207,7 +210,7 @@ export function terminalRow(el: TerminalElements, task: Task, agents: AgentRow[]
       <Text>{parts.agents}</Text>
     </Box>
   ) : null
-  const count = stepCountText(task)
+  const count = stepCountText(drawn)
   const tail = (
     <Box key="tail" flexDirection="row" gap={GAP} flexShrink={0}>
       {count === '' ? null : <Text key="count" dimColor>{count}</Text>}

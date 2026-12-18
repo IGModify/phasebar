@@ -9,8 +9,8 @@ import type { Lang } from './i18n'
 
 export type MarkKind = 'done' | 'active' | 'pending' | 'error' | 'stopped'
 
-/** Finished agents kept in the list: the newest ones; running agents are never capped. */
-export const FINISHED_AGENT_CAP = 5
+/** Finished agents kept in the list: the newest ones; running agents are never capped. Same as the engine's cap of finished unbound rows, so the list and the bar's agent segments match. */
+export const FINISHED_AGENT_CAP = 20
 
 /** A new step of a revised plan shows "+" until it starts or this long has passed. */
 export const ADDED_MARK_MS = 60_000
@@ -203,21 +203,20 @@ function agentLine(agent: AgentRow, now: number, lang: Lang): AgentLine {
 }
 
 /**
- * Agent rows: running agents first in start order (rows do not jump around), then the newest
- * FINISHED_AGENT_CAP finished ones, newest first. Agents bound to a step of the open phase
+ * Agent rows, in start order (rows do not jump around; one row per agent segment of the bar): running agents
+ * and the newest FINISHED_AGENT_CAP finished ones. Agents bound to a step of the open phase
  * (`onSteps`, the ids of the steps listed) are left out: their step row carries them.
  */
 export function agentRows(agents: AgentRow[], now: number, onSteps: ReadonlySet<string> = new Set(), lang: Lang = 'en'): AgentList {
   const listed = agents.filter(agent => agent.stepId === undefined || !onSteps.has(agent.stepId))
-  const running = listed.filter(agent => agent.status === 'running').sort((x, y) => x.startedAt - y.startedAt)
   const finished = listed
     .filter(agent => agent.status !== 'running')
     .sort((x, y) => (y.endedAt ?? y.startedAt) - (x.endedAt ?? x.startedAt))
-  const shown = finished.slice(0, FINISHED_AGENT_CAP)
-  const hidden = finished.length - shown.length
+  const dropped = new Set(finished.slice(FINISHED_AGENT_CAP))
+  const shown = listed.filter(agent => !dropped.has(agent)).sort((x, y) => x.startedAt - y.startedAt)
 
   return {
-    rows: [...running, ...shown].map(agent => agentLine(agent, now, lang)),
-    more: hidden > 0 ? MESSAGES[lang].earlierAgents(hidden) : '',
+    rows: shown.map(agent => agentLine(agent, now, lang)),
+    more: dropped.size > 0 ? MESSAGES[lang].earlierAgents(dropped.size) : '',
   }
 }

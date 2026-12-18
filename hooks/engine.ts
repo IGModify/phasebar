@@ -1,4 +1,4 @@
-import type { AgentRow, Attempt, EarlyReport, Step, Task, TaskStatus } from '../types'
+import type { AgentRow, Attempt, EarlyReport, Step, StepStatus, Task, TaskStatus } from '../types'
 import type { ParsedPlan } from './plan'
 import type { TaskListState } from './taskList'
 
@@ -187,6 +187,27 @@ export function waitingOnAgents(task: Task | null, agents: AgentRow[]): boolean 
   return task !== null && task.status !== 'done' && allDone(task) && agents.some(agent => agent.status === 'running')
 }
 
+const AGENT_STEP_STATUS: Record<AgentRow['status'], StepStatus> = { running: 'active', completed: 'done', failed: 'error', stopped: 'pending' }
+
+/** Agent rows that draw an extra bar segment: started during this task and bound to no step, in start order. */
+export function segmentAgents(task: Task, agents: AgentRow[]): AgentRow[] {
+  return agents.filter(agent => agent.stepId === undefined && agent.startedAt >= task.startedAt).sort((x, y) => x.startedAt - y.startedAt)
+}
+
+/**
+ * The task as the bar draws it: one extra segment per unbound agent of this task, appended as a last phase
+ * (so the phase gap separates it from the steps). Running = active, completed = done, failed = error, stopped = faint.
+ * For the bar and the n/m count only; the engine's own task (status, waiting rules) is never changed.
+ */
+export function withAgentSegments(task: Task, agents: AgentRow[]): Task {
+  if (task.status === 'noPlan' || allSteps(task).length === 0) return task
+  const extra = segmentAgents(task, agents)
+  if (extra.length === 0) return task
+  const steps = extra.map((agent): Step => ({ id: `agent:${agent.agentId}`, title: agent.description, status: AGENT_STEP_STATUS[agent.status], startedAt: agent.startedAt, ...(agent.endedAt === undefined ? {} : { endedAt: agent.endedAt }) }))
+
+  return { ...task, phases: [...task.phases, { title: 'Agents', steps }] }
+}
+
 function withoutTool(row: AgentRow): AgentRow {
   const { currentTool: _dropped, ...rest } = row
   void _dropped
@@ -208,12 +229,21 @@ function withoutOverlay(task: Task, key: 'awaiting' | 'turnEnd' | 'stalled'): Ta
  * - yourTurn: the main turn ended AND no agent runs. While an agent runs the turn is not the person's (Claude
  *   continues when it reports), so the status stays running/stalled; the turnEnd flag is kept, and the
  *   last report settles it to yourTurn (or done). A new main turn clears the flag. 'paused' (aborted) is unaffected.
- * - done: every step is done and no agent is running. Terminal until a new plan or clear; drops all overlays.
+ * - done: every step is done and no agent is running. Drops all overlays. Not terminal: an agent running while the task
+ *   is done (a spawn after the finish, or stored state) reopens it as running (waiting on agents) until the last report.
  * - error: some step is 'error' and no running agent is attached to it. Not sticky: a retry
  *   that starts makes the step active again, so the status falls back to running.
  */
-function settle(task: Task, agents: AgentRow[], at: number): Task {
-  if (task.status === 'done') return task
+function settle(current: Task, agents: AgentRow[], at: number): Task {
+  let task = current
+  if (task.status === 'done') {
+    if (!agents.some(agent => agent.status === 'running')) return task
+    // Reopen: an agent runs while the task shows done (spawned after the finish, or a stored/resumed done task).
+    // Steps stay done, so the row shows the waiting state; the last report settles it to done again with a new endedAt.
+    const { endedAt: _ended, ...open } = task
+    void _ended
+    task = { ...open, status: 'running' }
+  }
   if (allDone(task) && !agents.some(agent => agent.status === 'running')) {
     return { ...withoutOverlay(withoutOverlay(withoutOverlay(task, 'awaiting'), 'turnEnd'), 'stalled'), status: 'done', endedAt: at }
   }
@@ -495,7 +525,8 @@ function onReport(state: CoreState, event: Extract<CoreEvent, { type: 'report' }
     })
   }
 
-  return { ...state, task, agents }
+  // A finished unbound row counts against the cap as soon as it finishes (the bar draws one segment per row).
+  return { ...state, task, agents: capUnbound(agents) }
 }
 
 /** A step by 1-based index, or by title (normalized exact match, else the one step whose title contains it). */

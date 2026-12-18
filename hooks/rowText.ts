@@ -1,7 +1,7 @@
 import type { AgentRow, Task } from '../types'
 import { agentsPart, isAgentStrip, counterText, statusParts, statusText } from './bridge'
 import { barBoxWidth } from './barSvg'
-import { activeStep, progress, waitingOnAgents } from './engine'
+import { activeStep, progress, waitingOnAgents, withAgentSegments } from './engine'
 import { runningAgentsText } from './expandedData'
 import { clean, formatDuration } from './format'
 import { displayWidth, worstElapsed, worstWord } from './i18n'
@@ -15,7 +15,7 @@ export function rowLabel(task: Task, agents: AgentRow[], activity: string | null
   if (task.status === 'noPlan') {
     if (activity !== null) parts.push(clean(activity))
   } else {
-    parts.push(counterText(task, lang))
+    parts.push(counterText(withAgentSegments(task, agents), lang))
     const status = statusText(task, lang)
     if (status !== '') parts.push(clean(status))
   }

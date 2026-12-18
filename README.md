@@ -11,7 +11,7 @@
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-2F6FEB?style=flat-square)
 ![Claude Code mod](https://img.shields.io/badge/Claude%20Code-mod-555?style=flat-square)
-![Version 0.3.1](https://img.shields.io/badge/version-0.3.1-555?style=flat-square)
+![Version 0.3.2](https://img.shields.io/badge/version-0.3.2-555?style=flat-square)
 
 </div>
 

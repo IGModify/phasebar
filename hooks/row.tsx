@@ -4,6 +4,7 @@ import type { AgentRow, Task } from '../types'
 import { barSvg, statusDotSvg, STATUS_DOT_SIZE } from './barSvg'
 import type { BarTheme } from './barSvg'
 import { counterText } from './bridge'
+import { withAgentSegments } from './engine'
 import { shortTitle } from './format'
 import type { Lang } from './i18n'
 import { MESSAGES } from './i18n'
@@ -79,11 +80,13 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
   const fullTitle = shortTitle(task.title)
   const shown = rowParts(task, agents, opts.activity, lang, opts.expanded === true)
   const parts = opts.expanded === true ? { ...shown, agents: '' } : shown
-  const layout = rowLayout(task, parts, opts.now, opts.rowWidth, fullTitle, lang)
+  // The bar and the n/m count also draw the unbound agents of the task as segments.
+  const drawn = withAgentSegments(task, agents)
+  const layout = rowLayout(drawn, parts, opts.now, opts.rowWidth, fullTitle, lang)
   const title = cutToWidth(fullTitle, layout.titleWidth)
   const stepText = cutToWidth(parts.title, layout.stepWidth)
   const alt = rowLabel(task, agents, opts.activity, lang)
-  const bar = barSvg(task, { width: layout.barWidth, theme: opts.theme, shimmer: opts.shimmer, now: opts.now, lang, ...(task.status === 'noPlan' ? {} : { title: counterText(task, lang) }) })
+  const bar = barSvg(drawn, { width: layout.barWidth, theme: opts.theme, shimmer: opts.shimmer, now: opts.now, lang, ...(task.status === 'noPlan' ? {} : { title: counterText(drawn, lang) }) })
   const dot = statusDotSvg(task, { theme: opts.theme, now: opts.now })
 
   const dotEl = (
@@ -110,7 +113,7 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
   )
   const barEl = (
     <Box key="bar" flexShrink={0}>
-      <Svg isInteractive source={bar} alt={alt || counterText(task, lang)} width={layout.barBox} height={12} />
+      <Svg isInteractive source={bar} alt={alt || counterText(drawn, lang)} width={layout.barBox} height={12} />
     </Box>
   )
   // The status word may take the state's colour; the rest of the run is secondary. One run, one box, no gap inside.
@@ -135,7 +138,7 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
       </Text>
     </Box>
   ) : null
-  const count = stepCountText(task)
+  const count = stepCountText(drawn)
   const tail = (
     <Box key="tail" flexDirection="row" alignItems="center" gap="md" flexShrink={0}>
       {count === '' ? null : (
