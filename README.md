@@ -9,9 +9,9 @@
 
 **A phased progress bar above the prompt, for task lists, plans and subagents.**
 
-![License: MIT](https://img.shields.io/badge/license-MIT-2F6FEB?style=flat-square)
-![Claude Code mod](https://img.shields.io/badge/Claude%20Code-mod-555?style=flat-square)
-![Version 0.3.2](https://img.shields.io/badge/version-0.3.2-555?style=flat-square)
+[![License: MIT](https://img.shields.io/badge/license-MIT-2F6FEB?style=flat-square)](LICENSE)
+[![Claude Code mod](https://img.shields.io/badge/Claude%20Code-mod-555?style=flat-square)](#install)
+[![Version 0.3.2](https://img.shields.io/badge/version-0.3.2-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
 
 </div>
 
