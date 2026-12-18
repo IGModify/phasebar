@@ -15,7 +15,7 @@
 
 </div>
 
-phasebar turns the model's task list into a bar you can read at a glance, in the desktop app and in the terminal. It needs nothing from the model and no plan mode: it reads the task calls and subagent events Claude Code already produces. A plan you approve in plan mode is the fallback when there is no task list.
+phasebar shows the progress of what Claude is doing, as a bar you can read at a glance, in the desktop app and in the terminal. It follows Claude's own task list and its subagents, reading calls Claude Code already makes: no plan mode and no extra tokens.
 
 - **Phases and steps.** Task list items become steps; in an approved plan, headings become phases and bullets become steps. Each step is one flat 3 px segment, with a wider gap between phases and a muted `done/total` count (for example `2/4`) on the right.
 - **Subagents on steps.** A subagent is bound to a step when its description equals the step title exactly. An unbound subagent adds its own segment after the steps, and the `done/total` count includes it.
@@ -78,16 +78,16 @@ The terminal surface draws the same bar with characters and your terminal theme'
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/flow-dark.svg">
-  <img src="assets/flow-light.svg" alt="Task list or approved plan, phases and steps, subagents matched by title, the bar">
+  <img src="assets/flow-light.svg" alt="Claude's task list and subagents, steps and agent segments, the bar">
 </picture>
 
-1. Default source: the model's task list, read from tool calls Claude already makes. Desktop app: `mcp__ccd_turn__update_plan` and `mcp__ccd_turn__wrap_up`. Terminal: `TodoWrite`, or `TaskCreate` and `TaskUpdate`. Task calls inside subagent results count too.
-2. Fallback: a plan you approve in plan mode builds the bar only when the session has no task list. A later task list takes over.
-3. For an approved plan, each `##` heading becomes a phase and each bullet under it a step.
-4. A subagent is bound to a step when its `description` equals the step title exactly. On a task-list bar, an agent that matches no step still binds to no step, because the model drives the list itself, but it gets its own segment. Plan-mode bars keep an order fallback.
-5. Helper agents, whose description matches no step, take no step; they appear as agent rows and add a segment after the steps, after the phase gap: running blue, done gray, failed red, stopped faint. Bound agents add none. Finished unbound agents are capped at 20.
-6. With neither a task list nor a plan, a thin activity strip shows while subagents run.
-7. These plan sections are skipped: Context, Verification, Doğrulama, Kullanıcı kontrolleri, Manual checks, Notlar.
+phasebar watches the work Claude is already doing in your session and turns it into progress you can read at a glance. There is nothing to set up and no plan mode to enter.
+
+- **It follows Claude's own to-do list.** While Claude works it keeps a task list: `mcp__ccd_turn__update_plan` and `mcp__ccd_turn__wrap_up` in the desktop app, `TodoWrite` or `TaskCreate` and `TaskUpdate` in the terminal, including task calls made inside subagents. Each item is a segment, and the bar fills as Claude checks items off.
+- **It follows every subagent.** A subagent whose description equals a step title works on that step. Any other subagent gets its own segment after the steps, so the bar matches the rows in the expanded view. The row names the agent that is working right now.
+- **It knows when the work is really finished.** The bar does not turn green while a subagent is still running, and it reopens if a new one starts. "Your turn" appears only when Claude has stopped and nothing is running.
+- **No list, still something to see.** When subagents run without a task list, a thin activity strip shows what they are doing.
+- **Plan mode is optional.** If you approve a plan in plan mode and the session has no task list, its `##` headings become phases and its bullets become steps; the sections Context, Verification, Doğrulama, Kullanıcı kontrolleri, Manual checks and Notlar are skipped. A task list that arrives later takes over.
 
 This is layer 1. It only reads calls that are already made, so it adds no tokens to your requests.
 
