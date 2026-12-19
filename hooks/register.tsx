@@ -23,6 +23,9 @@ const agentsRef = { plugin: 'phasebar', key: 'agents' } as const
 const agents = atom(agentsRef, [] as AgentRow[])
 const lastEventAtRef = { plugin: 'phasebar', key: 'lastEventAt' } as const
 const lastEventAt = atom(lastEventAtRef, 0)
+/** When the current main turn started (0 = none seen); the no-plan strip's clock. */
+const turnStartedAtRef = { plugin: 'phasebar', key: 'turnStartedAt' } as const
+const turnStartedAt = atom(turnStartedAtRef, 0)
 /** Session-only: reports that beat their spawn (see engine onReport). */
 const earlyReportsRef = { plugin: 'phasebar', key: 'earlyReports' } as const
 const earlyReports = atom(earlyReportsRef, [] as EarlyReport[])
@@ -69,6 +72,7 @@ async function readAtoms($: EngineInterface): Promise<CoreState> {
     activity: await read($, activity),
     earlyReports: await read($, earlyReports),
     taskList: await read($, taskList),
+    ...(((await read($, turnStartedAt)) > 0) ? { turnStartedAt: await read($, turnStartedAt) } : {}),
   }
 }
 
@@ -89,6 +93,7 @@ async function writeCore($: EngineInterface, before: CoreState, after: CoreState
     if (before.activity !== after.activity) await $.state.set(activityRef, after.activity)
     if (before.earlyReports !== after.earlyReports) await $.state.set(earlyReportsRef, after.earlyReports ?? [])
     if ((before.taskList ?? null) !== (after.taskList ?? null)) await $.state.set(taskListRef, after.taskList ?? null)
+    if ((before.turnStartedAt ?? 0) !== (after.turnStartedAt ?? 0)) await $.state.set(turnStartedAtRef, after.turnStartedAt ?? 0)
   } catch (error) {
     // A half-published state: drop the cache so the next job reloads what the atoms really hold.
     cache = null
@@ -738,11 +743,12 @@ function rowTask(core: CoreState, now: number, lang: Lang): Task | null {
 /**
  * When the strip's clock starts: the first running agent's start (the title names the agent, the time is its time, as a
  * task bar shows the time since its work began), so it does not restart with every event or redraw. Without a running agent
- * (main-session activity only) the last event, as before.
+ * (main-session work) the current turn's start, else the last event.
  */
 function stripStartedAt(core: CoreState, now: number): number {
   const starts = core.agents.filter(agent => agent.status === 'running' && agent.startedAt > 0).map(agent => agent.startedAt)
   if (starts.length > 0) return Math.min(...starts)
+  if (core.turnStartedAt !== undefined && core.turnStartedAt > 0) return core.turnStartedAt
 
   return core.lastEventAt > 0 ? core.lastEventAt : now
 }

@@ -91,6 +91,8 @@ declare module 'claude-code' {
       task: Task | null
       agents: AgentRow[]
       lastEventAt: number
+      /** When the current main turn started (ms); 0 = none seen. */
+      turnStartedAt: number
       /** Id of the row the person closed with the x ('activity' for the strip); null while nothing is closed. */
       hiddenFor: string | null
       isExpanded: boolean

@@ -8,7 +8,7 @@ import { withAgentSegments } from './engine'
 import { stripBarTask } from './expandedData'
 import type { Lang } from './i18n'
 import { MESSAGES } from './i18n'
-import { cutToWidth, elapsedText, rowLabel, rowLayout, rowParts, rowTitle, stepCountText, stripLive } from './rowText'
+import { cutToWidth, elapsedText, rowLabel, rowLayout, mainWorking, rowParts, rowTitle, stepCountText, stripLive } from './rowText'
 
 // Compact row of the desktop surface: dot · title · step segments · label · step count · elapsed · buttons.
 // The bar's box is as wide as its segments draw, so the step text follows right behind it; title and step text are
@@ -77,14 +77,14 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
   const onCollapse = opts.onCollapse ?? noop
   const onClose = opts.onClose ?? noop
   const lang = opts.lang ?? 'en'
-  const fullTitle = rowTitle(task, agents, lang)
+  const fullTitle = rowTitle(task, agents, lang, opts.activity)
   const live = stripLive(task, agents, opts.activity)
   const shown = rowParts(task, agents, opts.activity, lang, opts.expanded === true)
   const parts = opts.expanded === true ? { ...shown, agents: '' } : shown
   // The bar and the n/m count also draw the unbound agents of the task as segments.
   const drawn = withAgentSegments(task, agents)
   // The strip's bar: one segment per agent row of the expanded list (a plain task: the same as `drawn`).
-  const barTask = task.status === 'noPlan' ? stripBarTask(task, agents) : drawn
+  const barTask = task.status === 'noPlan' ? stripBarTask(task, agents, undefined, mainWorking(opts.activity, agents, lang)) : drawn
   const layout = rowLayout(drawn, parts, opts.now, opts.rowWidth, fullTitle, lang, barTask)
   const title = cutToWidth(fullTitle, layout.titleWidth)
   const stepText = cutToWidth(parts.title, layout.stepWidth)

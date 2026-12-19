@@ -13,6 +13,8 @@ export type CoreState = {
   earlyReports?: EarlyReport[]
   /** The session's task list (the default source of the bar); absent or null when there is none. */
   taskList?: TaskListState | null
+  /** When the current main turn started (ms); the strip's clock and its relevance cut. Absent before the first turn start. */
+  turnStartedAt?: number
 }
 
 /** One subagent of this session as the engine's list shows it (the caller leaves teammates out). */
@@ -723,10 +725,14 @@ function onTool(state: CoreState, event: Extract<CoreEvent, { type: 'tool' }>): 
   return { ...state, agents: state.agents.map(agent => (agent.agentId === id ? { ...agent, currentTool: event.label } : agent)) }
 }
 
-function onTurnStart(state: CoreState): CoreState {
+function onTurnStart(start: CoreState, at: number): CoreState {
+  // Without a task the strip shows only the current work: agents that finished in earlier turns are dropped here
+  // (running ones stay; a pruned id that is resumed comes back through the spawn path as a new running row).
+  const finished = start.task === null && start.agents.some(agent => agent.status !== 'running')
+  const state: CoreState = { ...start, turnStartedAt: at, ...(finished ? { agents: start.agents.filter(agent => agent.status === 'running') } : {}) }
   const task = state.task
   // A new turn starts: a finished task does not stay on screen over the new work (a later task list builds a fresh bar).
-  if (task !== null && task.status === 'done') return dropTask(state)
+  if (task !== null && task.status === 'done') return { ...dropTask(state), turnStartedAt: at }
   if (task === null || task.turnEnd === undefined) return { ...state, activity: null }
 
   return { ...state, task: withoutOverlay(task, 'turnEnd'), activity: null }
@@ -845,7 +851,7 @@ function apply(state: CoreState, event: Exclude<CoreEvent, { type: 'tick' }>): C
     case 'tool':
       return onTool(state, event)
     case 'turnStart':
-      return onTurnStart(state)
+      return onTurnStart(state, event.at)
     case 'turnComplete':
       return onTurnComplete(state, event)
     case 'awaitingInput':

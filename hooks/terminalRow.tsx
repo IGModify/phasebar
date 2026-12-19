@@ -6,7 +6,7 @@ import { stripBarTask } from './expandedData'
 import { clean } from './format'
 import { displayWidth, worstElapsed, worstWord } from './i18n'
 import type { Lang } from './i18n'
-import { elapsedText, rowParts, rowTitle, shareWidth, stepCountText, stripLive } from './rowText'
+import { elapsedText, mainWorking, rowParts, rowTitle, shareWidth, stepCountText, stripLive } from './rowText'
 import { segmentsWidth, terminalBar } from './terminalBar'
 import type { BarColor, Segment } from './terminalBar'
 
@@ -155,14 +155,14 @@ export function terminalRow(el: TerminalElements, task: Task, agents: AgentRow[]
   const onClose = opts.onClose ?? noop
   const columns = opts.columns > 0 ? opts.columns : DEFAULT_COLUMNS
   const lang = opts.lang ?? 'en'
-  const fullTitle = rowTitle(task, agents, lang)
+  const fullTitle = rowTitle(task, agents, lang, opts.activity)
   const live = stripLive(task, agents, opts.activity)
   const shown = rowParts(task, agents, opts.activity, lang, opts.expanded === true)
   const parts = opts.expanded === true ? { ...shown, agents: '' } : shown
   // The bar and the n/m count also draw the unbound agents of the task as segments.
   const drawn = withAgentSegments(task, agents)
   // The strip's bar: one segment per agent row of the expanded list (a plain task: the same as `drawn`).
-  const barTask = (width: number): Task => stripBarTask(task, agents, width)
+  const barTask = (width: number): Task => stripBarTask(task, agents, width, mainWorking(opts.activity, agents, lang))
   const layout = terminalLayout(drawn, columns, fullTitle, parts.agents, lang, { fixed: parts.fixed, step: parts.title, elapsed: elapsedText(task, opts.now, lang) }, barTask)
   const title = cut(fullTitle, layout.titleCells)
   const stepText = cut(parts.title, layout.stepCells)

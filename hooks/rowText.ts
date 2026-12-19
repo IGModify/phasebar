@@ -42,16 +42,23 @@ export function stripLive(task: Task, agents: AgentRow[], activity: string | nul
   return task.status === 'noPlan' && (agents.some(agent => agent.status === 'running') || (activity !== null && activity !== ''))
 }
 
+/** True when the main session itself works (an activity that is not just the running agents' text). */
+export function mainWorking(activity: string | null, agents: AgentRow[], lang: Lang = 'en'): boolean {
+  return activity !== null && clean(activity) !== '' && !isAgentStrip(activity, agents, lang)
+}
+
 /**
  * The row's title. The no-plan strip is named after what works: one running subagent gives its description, several
- * give the "N agents" text; main-session activity only (or an agent without a description) keeps the session label.
+ * give the "N agents" text; the main session alone gives its current activity (the tool action); the session label only
+ * when nothing is known (idle, or an agent without a description).
  */
-export function rowTitle(task: Task, agents: AgentRow[], lang: Lang = 'en'): string {
+export function rowTitle(task: Task, agents: AgentRow[], lang: Lang = 'en', activity: string | null = null): string {
   if (task.status !== 'noPlan') return shortTitle(task.title)
   const on = agents.filter(agent => agent.status === 'running')
   const only = on.length === 1 ? on[0] : undefined
   if (only !== undefined && clean(only.description) !== '') return clean(only.description)
   if (on.length > 1) return MESSAGES[lang].agents(on.length)
+  if (on.length === 0 && mainWorking(activity, agents, lang)) return clean(activity ?? '')
 
   return shortTitle(task.title)
 }
@@ -78,6 +85,8 @@ export function rowParts(task: Task, agents: AgentRow[], activity: string | null
     // The strip's title already says "N agents"; the text keeps the detail (tool) only.
     const on = agents.filter(agent => agent.status === 'running')
     const detail = on.length > 1 && isAgentStrip(activity, agents, lang) ? [...on].sort((x, y) => y.startedAt - x.startedAt)[0]?.currentTool : undefined
+    // The main session alone: the title already is its activity, the detail does not repeat it.
+    if (on.length === 0 && mainWorking(activity, agents, lang)) return { fixed: '', title: '', agents: running }
 
     return { fixed: '', title: activity === null ? '' : on.length > 1 && isAgentStrip(activity, agents, lang) ? clean(detail ?? '') : clean(activity), agents: running }
   }

@@ -11,7 +11,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-2F6FEB?style=flat-square)](LICENSE)
 [![Claude Code mod](https://img.shields.io/badge/Claude%20Code-mod-555?style=flat-square)](#install)
-[![Version 0.3.8](https://img.shields.io/badge/version-0.3.8-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
+[![Version 0.3.9](https://img.shields.io/badge/version-0.3.9-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
 
 </div>
 
@@ -40,7 +40,7 @@ The UI ships in 10 languages; pick one with the `language` setting (English by d
 | Error | `Error · <step>` | A step's agent failed. |
 | Stopped | `Stopped` | The run was interrupted; every segment turns faint gray. |
 | Done | none | Every segment green and a check; the text and the count are left out on purpose. A task is not done while a subagent runs; it finishes when the last one reports, and reopens if a new subagent starts in the same turn. Once a new message or new work (a tool call) begins, the finished bar leaves and the live strip shows the work. |
-| No plan | the current activity | A thin activity strip while subagents run and there is no task list or plan. The bar has one segment per agent row of the expanded list (same order, done green as in a task bar, running blue with a calm pulse, failed red, stopped faint); main-session activity without agents is one blue line. The dot is blue while work runs and gray when nothing does. The time is the running agent's own. The title names the working agent (one agent: its description; several: `2 agents`; main-session activity only: `Session`), the text after the bar is the detail (for example `sonnet · Edit a.ts` or `Read b.ts`). With `showAgents` off it shows only the count. |
+| No plan | the current activity | A thin activity strip while work runs and there is no task list or plan. It shows only the current work: running agents and agents that finished in the current turn (agents of earlier turns are dropped at the next turn start; a resumed one comes back running). The bar has one segment per such agent (same order, done green as in a task bar, running blue with a calm pulse, failed red, stopped faint), then one live blue segment while the main session itself is working; main-session activity without agents is one blue line. The dot is blue while work runs and gray when nothing does. The time is the earliest running agent's own; with the main session alone it counts from the start of the current turn. The title names the working agent (one agent: its description; several: `2 agents`; main session alone: its current activity such as `Bash sed`; `Session` only as the idle label), the text after the bar is the detail, never a repeat of the title (for example `sonnet · Edit a.ts` or `Read b.ts`). With `showAgents` off it shows only the count. |
 
 ## Expanded view
 

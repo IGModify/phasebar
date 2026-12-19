@@ -229,17 +229,20 @@ export function listedAgents(agents: AgentRow[], onSteps: ReadonlySet<string> = 
 
 /**
  * The task the activity strip's bar draws: one segment per agent row the expanded list shows, in the same order
- * (the list's cap applies). Without agents (main-session activity only) the task is returned as it is: the single live line.
+ * (the list's cap applies); `main` (the main session is working) adds a live segment last. Without agents (main-session activity only)
+ * the task is returned as it is: the single live line.
  * For the bar only; the row's title, count, dot and time keep reading the strip task. `cells` (the terminal's bar width)
  * gives each agent its own phase when the segments and a blank between them fit: the cells then stay apart, as the desktop's
  * 2 px gap does (the desktop passes nothing: one phase). The status is 'stalled' only for its calm (slow) pulse,
  * the strip's own; the tones are the same as 'running'.
  */
-export function stripBarTask(task: Task, agents: AgentRow[], cells?: number): Task {
+export function stripBarTask(task: Task, agents: AgentRow[], cells?: number, main = false): Task {
   if (task.status !== 'noPlan') return task
   const { shown } = listedAgents(agents)
   if (shown.length === 0) return task
   const steps = shown.map(agentStep)
+  // The main session still works: one live (blue) segment after the agents'.
+  if (main) steps.push({ id: 'main', title: task.title, status: 'active', startedAt: task.startedAt })
   const apart = cells !== undefined && steps.length * 2 - 1 <= cells
   const phases = apart ? steps.map(step => ({ title: step.title, steps: [step] })) : [{ title: 'Agents', steps }]
 
