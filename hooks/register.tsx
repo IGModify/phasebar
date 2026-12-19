@@ -277,7 +277,8 @@ async function dispatchNow($: EngineInterface, draft: Draft): Promise<void> {
   // New work brings a closed bar back (see unhideOn).
   const closedFor = await read($, hiddenFor)
   if (closedFor !== null && unhideOn(draft, before, after, closedFor)) await update($, hiddenFor, () => null)
-  if (draft.type !== 'tool' && draft.type !== 'tick') await persist($, await currentSessionId($), after)
+  const droppedTask = before.task !== null && after.task === null
+  if ((draft.type !== 'tool' || droppedTask) && draft.type !== 'tick') await persist($, await currentSessionId($), after)
   await onDoneChange($, draft, before, after, at)
 }
 
@@ -519,7 +520,8 @@ export const register: Register = (on, options) => {
     const label = toolLabel(e.tool, { filePath: Reflect.get(e, 'file_path'), command: Reflect.get(e, 'command') })
     // Fire and forget: the tool call never waits on the mod. Both dispatches are queued here, before
     // `next` runs, so the "waiting" flag is always on the chain ahead of the "no longer waiting" one below.
-    void safely($, 'tool.call', () => dispatch($, e.agentId === undefined ? { type: 'tool', label } : { type: 'tool', agentId: e.agentId, label }))
+    const own = MAIN_LIST_TOOLS.has(e.tool) || e.tool === 'Agent' || e.tool === TOOL_FULL_NAME
+    void safely($, 'tool.call', () => dispatch($, e.agentId === undefined ? { type: 'tool', label, ...(own ? { own } : {}) } : { type: 'tool', agentId: e.agentId, label }))
     if (needsPerson) void safely($, 'tool.call', () => dispatch($, { type: 'awaitingInput', on: true }))
 
     const ran = await next(e).finally(async () => {

@@ -34,7 +34,8 @@ export type CoreEvent =
   | { type: 'taskList'; list: TaskListState | null; fallbackTitle?: string; at: number }
   | { type: 'spawn'; agentId: string; description: string; subagentType: string; model?: string; at: number }
   | { type: 'report'; agentId: string; status: 'completed' | 'failed' | 'stopped'; at: number }
-  | { type: 'tool'; agentId?: string; label: string; at: number }
+  /** `own`: a call of the task list's own tools (or the Agent tool): not new work, so it leaves a done task alone. */
+  | { type: 'tool'; agentId?: string; label: string; own?: boolean; at: number }
   | { type: 'turnStart'; at: number }
   | { type: 'turnComplete'; isAborted: boolean; at: number }
   | { type: 'awaitingInput'; on: boolean; at: number }
@@ -470,7 +471,7 @@ function onSpawn(state: CoreState, event: Extract<CoreEvent, { type: 'spawn' }>)
           status: 'active',
           agentId: event.agentId,
           startedAt: step.startedAt ?? event.at,
-          attempts: (step.attempts ?? 0) + 1,
+          attempts: nextAttempts(step),
           attemptLog: [...(step.attemptLog ?? []), attempt],
         }
       })
@@ -576,6 +577,17 @@ export function checkModelAction(task: Task | null, action: ModelAction): string
   return null
 }
 
+/**
+ * The attempt count after a new attempt claims the step. Only a step that ended (failed, or done) and runs again
+ * is a retry; joining a step that is already active (an agent bound to the main session's step, parallel agents)
+ * or starting a pending one is the same attempt, so the count never drops below 1 and never shows a false retry.
+ */
+function nextAttempts(step: Step): number {
+  const n = step.attempts ?? 0
+
+  return step.status === 'error' || step.status === 'done' ? n + 1 : Math.max(n, 1)
+}
+
 function startStep(step: Step, at: number): Step {
   const { endedAt: _e, ...rest } = step
   void _e
@@ -585,7 +597,7 @@ function startStep(step: Step, at: number): Step {
     ...rest,
     status: 'active',
     startedAt: step.startedAt ?? at,
-    attempts: (step.attempts ?? 0) + 1,
+    attempts: nextAttempts(step),
     attemptLog: [...(step.attemptLog ?? []), attempt],
   }
 }
@@ -632,8 +644,23 @@ function onModelStep(state: CoreState, event: Extract<CoreEvent, { type: 'modelS
   return task === before ? state : { ...state, task }
 }
 
+/** Drops the task, its agents and the list (what `clear` does), keeping the rest of the state. */
+function dropTask(state: CoreState): CoreState {
+  const { earlyReports: _drop, taskList: _list, ...bare } = state
+  void _drop
+  void _list
+
+  return { ...bare, task: null, agents: [], activity: null }
+}
+
 function onTool(state: CoreState, event: Extract<CoreEvent, { type: 'tool' }>): CoreState {
-  if (event.agentId === undefined) return { ...state, activity: event.label }
+  if (event.agentId === undefined) {
+    // New work in the main session while a finished task is on screen: the old green bar leaves, the strip shows the work.
+    // A running agent keeps the finished task reopened (settle), so only an idle done task goes.
+    if (state.task?.status === 'done' && event.own !== true && !state.agents.some(agent => agent.status === 'running')) return { ...dropTask(state), activity: event.label }
+
+    return { ...state, activity: event.label }
+  }
   const id = event.agentId
   if (!state.agents.some(agent => agent.agentId === id)) return state
 
@@ -642,6 +669,8 @@ function onTool(state: CoreState, event: Extract<CoreEvent, { type: 'tool' }>): 
 
 function onTurnStart(state: CoreState): CoreState {
   const task = state.task
+  // A new turn starts: a finished task does not stay on screen over the new work (a later task list builds a fresh bar).
+  if (task !== null && task.status === 'done') return dropTask(state)
   if (task === null || task.turnEnd === undefined) return { ...state, activity: null }
 
   return { ...state, task: withoutOverlay(task, 'turnEnd'), activity: null }
@@ -739,13 +768,7 @@ function apply(state: CoreState, event: Exclude<CoreEvent, { type: 'tick' }>): C
     case 'restore':
       return onRestore(state, event)
     case 'clear':
-      {
-      const { earlyReports: _drop, taskList: _list, ...bare } = state
-      void _drop
-      void _list
-
-      return { ...bare, task: null, agents: [], activity: null }
-    }
+      return dropTask(state)
     case 'modelStep':
       return onModelStep(state, event)
     case 'modelPlan':
