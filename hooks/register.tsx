@@ -21,7 +21,7 @@ import type { Lang } from './i18n'
 import { terminalRow } from './terminalRow'
 import { EMPTY_USAGE, mergeLimits, mergeUsage, metersOf, sameUsage, snapOf } from './usage'
 import type { UsageSnap } from './usage'
-import { GAP_HEADER_TO_LIST_PX, GAP_USAGE_TO_HEADER_PX } from './typeScale'
+import { DIVIDER_COLOR, DIVIDER_PX, GAP_HEADER_TO_LIST_PX, GAP_USAGE_TO_HEADER_PX } from './typeScale'
 import { desktopUsage, terminalUsage } from './usageRow'
 
 const taskRef = { plugin: 'phasebar', key: 'task' } as const
@@ -844,9 +844,20 @@ export const register: Register = (on, options) => {
     const { Box } = $.ui.resolve(e)
 
     // One row per plugin: the meters are its first child, directly above the progress row.
+    if (e.surface !== 'desktop') {
+      return (
+        <Box key="phasebar-row" flexDirection="column" gap={0}>
+          {meters}
+          {row}
+        </Box>
+      )
+    }
+
+    // Desktop: a hairline in the middle of the usage-to-header spacing (half above, half below).
     return (
-      <Box key="phasebar-row" flexDirection="column" gap={e.surface === 'desktop' ? GAP_USAGE_TO_HEADER_PX / PX_PER_CELL : 0}>
+      <Box key="phasebar-row" flexDirection="column" gap={GAP_USAGE_TO_HEADER_PX / 2 / PX_PER_CELL}>
         {meters}
+        <Box key="usage-divider" flexShrink={0} height={DIVIDER_PX / PX_PER_CELL} marginX={ROW_INSET} backgroundColor={DIVIDER_COLOR} />
         {row}
       </Box>
     )

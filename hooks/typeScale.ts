@@ -18,3 +18,9 @@ export const TRACK_PX = SEGMENT_HEIGHT
 /** Desktop vertical rhythm of the band, in px: the usage row to the progress header, and the header to the first expanded list row. */
 export const GAP_USAGE_TO_HEADER_PX = 12
 export const GAP_HEADER_TO_LIST_PX = 8
+
+/** Desktop hairline between the usage row and the progress row: its thickness in px. It sits in the middle of GAP_USAGE_TO_HEADER_PX (half above, half below). */
+export const DIVIDER_PX = 1
+
+/** The hairline's color: neutral grey at about 10% alpha, so it reads on light and dark themes and stays quieter than the empty meter track. */
+export const DIVIDER_COLOR = '#8080801A'
