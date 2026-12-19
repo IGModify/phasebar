@@ -5,6 +5,7 @@ import { barSvg, statusDotSvg, STATUS_DOT_SIZE } from './barSvg'
 import type { BarTheme } from './barSvg'
 import { counterText } from './bridge'
 import { withAgentSegments } from './engine'
+import { stripBarTask } from './expandedData'
 import type { Lang } from './i18n'
 import { MESSAGES } from './i18n'
 import { cutToWidth, elapsedText, rowLabel, rowLayout, rowParts, rowTitle, stepCountText, stripLive } from './rowText'
@@ -82,11 +83,13 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
   const parts = opts.expanded === true ? { ...shown, agents: '' } : shown
   // The bar and the n/m count also draw the unbound agents of the task as segments.
   const drawn = withAgentSegments(task, agents)
-  const layout = rowLayout(drawn, parts, opts.now, opts.rowWidth, fullTitle, lang)
+  // The strip's bar: one segment per agent row of the expanded list (a plain task: the same as `drawn`).
+  const barTask = task.status === 'noPlan' ? stripBarTask(task, agents) : drawn
+  const layout = rowLayout(drawn, parts, opts.now, opts.rowWidth, fullTitle, lang, barTask)
   const title = cutToWidth(fullTitle, layout.titleWidth)
   const stepText = cutToWidth(parts.title, layout.stepWidth)
   const alt = rowLabel(task, agents, opts.activity, lang)
-  const bar = barSvg(drawn, { width: layout.barWidth, theme: opts.theme, shimmer: opts.shimmer, now: opts.now, lang, live, ...(task.status === 'noPlan' ? {} : { title: counterText(drawn, lang) }) })
+  const bar = barSvg(barTask, { width: layout.barWidth, theme: opts.theme, shimmer: opts.shimmer, now: opts.now, lang, live, ...(task.status === 'noPlan' ? {} : { title: counterText(drawn, lang) }) })
   const dot = statusDotSvg(task, { theme: opts.theme, now: opts.now, live })
 
   const dotEl = (

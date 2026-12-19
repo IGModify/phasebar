@@ -5,7 +5,7 @@ import type { AgentRow, EarlyReport, Task } from '../types'
 import { loadOverride, parseStored, persist, report, safely, saveOverride, stripText, summaryLine, toolLabel } from './bridge'
 import { MESSAGES } from './i18n'
 import { checkModelAction, checkModelPlan, progress, reduce } from './engine'
-import type { CoreEvent, CoreState } from './engine'
+import type { CoreEvent, CoreState, ListedAgent } from './engine'
 import { parsePlan } from './plan'
 import { applyTaskCalls, applyTaskListResult, readTaskCalls } from './taskList'
 import type { TaskListState, TaskListUpdate } from './taskList'
@@ -301,23 +301,51 @@ function applyToList($: EngineInterface, compute: (prev: TaskListState | null) =
   })
 }
 
+/** The engine's agent list as the reducer takes it: ids it still runs, and this session's subagents (teammates are not tasks of the bar). */
+type AgentListing = { alive: string[]; listed: ListedAgent[] }
+
+const STATE_OF: Readonly<Record<string, ListedAgent['state']>> = {
+  pending: 'running',
+  running: 'running',
+  paused: 'running',
+  completed: 'completed',
+  failed: 'failed',
+  killed: 'stopped',
+}
+
+/** A missing or failing `$.agent.list` is reported once per load, not on every call. */
+let listErrorReported = false
+
 /**
- * Ids of the agents the engine still runs: task status pending, running or paused (a subagent that
- * ended is 'completed'/'failed'/'killed'; `status` alone would call a paused or waiting one dead).
- * When the list fails the error is reported and `fallback` is used (hot reload: all believed
- * alive; resume: none).
+ * Reads `$.agent.list()`. Alive = task status pending, running or paused (a subagent that ended is
+ * 'completed'/'failed'/'killed'; `status` alone would call a paused or waiting one dead). A teammate
+ * is never listed as an agent of the bar. Null when the list is missing or fails: the error is
+ * recorded (the toast only the first time) and the caller keeps what it has.
  */
-async function aliveAgents($: EngineInterface, fallback: string[]): Promise<string[]> {
+async function listAgents($: EngineInterface): Promise<AgentListing | null> {
   try {
     const list = await $.agent.list()
+    const alive: string[] = []
+    const listed: ListedAgent[] = []
+    for (const info of list) {
+      const state = STATE_OF[info.taskStatus]
+      if (state === 'running') alive.push(info.id)
+      if (info.kind !== 'local_agent' || state === undefined) continue
+      listed.push({
+        id: info.id,
+        description: info.description,
+        subagentType: info.type,
+        state,
+        startedAt: typeof info.startTime === 'number' && info.startTime > 0 ? info.startTime : 0,
+      })
+    }
 
-    return list
-      .filter(info => info.taskStatus === 'pending' || info.taskStatus === 'running' || info.taskStatus === 'paused')
-      .map(info => info.id)
+    return { alive, listed }
   } catch (error) {
-    await report($, 'agent.list', error)
+    await report($, 'agent.list', error, listErrorReported)
+    listErrorReported = true
 
-    return fallback
+    return null
   }
 }
 
@@ -391,6 +419,16 @@ async function runReportTool($: EngineInterface, input: unknown): Promise<string
 async function runProgress($: EngineInterface): Promise<string> {
   let text: string = MESSAGES[settings.lang].reply.nothing
   await enqueue(async () => {
+    // The engine's list is the truth: pick up agents that began while the mod was off, drop ghosts.
+    const listing = await listAgents($)
+    if (listing !== null) {
+      const known = await readCore($)
+      const unknown = listing.listed.some(a => a.state === 'running' && !known.agents.some(row => row.agentId === a.id))
+      const ghosts = known.agents.some(row => row.status === 'running' && !listing.alive.includes(row.agentId))
+      if (unknown || ghosts || listing.listed.some(a => a.state !== 'running' && known.agents.some(row => row.agentId === a.id && row.status === 'running'))) {
+        await dispatchNow($, { type: 'restore', alive: listing.alive, resumed: false, listed: listing.listed })
+      }
+    }
     const core = await readCore($)
     if (core.task === null && stripText(core, true, settings.lang) === null) return
     if ((await read($, hiddenFor)) === null) {
@@ -432,6 +470,7 @@ export const register: Register = (on, options) => {
   settings = readSettings(options)
   chain = Promise.resolve()
   cache = null
+  listErrorReported = false
   timer = null
   sessionId = null
   lastWaiting = false
@@ -495,14 +534,25 @@ export const register: Register = (on, options) => {
         let resumed = false
         if (held.task === null) {
           const stored = parseStored(await $.store.get(`session:${await currentSessionId($)}`))
-          if (stored === null) return
-          base = stored
-          resumed = true
+          if (stored !== null) {
+            base = stored
+            resumed = true
+          }
         }
         // Resume: no agent of the stored state survives unless the engine lists it. Hot reload: the
-        // atoms survived and so did the background agents; reconcile those that ended in the gap.
-        const alive = await aliveAgents($, resumed ? [] : base.agents.filter(a => a.status === 'running').map(a => a.agentId))
-        const restored = reduce(base, { type: 'restore', at: await $.clock.now(), alive, resumed })
+        // atoms survived and so did the background agents; reconcile those that ended in the gap. Agents the
+        // list runs that the state never saw (the mod was off when they spawned) join through the spawn path.
+        const listing = await listAgents($)
+        const keep = resumed ? [] : base.agents.filter(a => a.status === 'running').map(a => a.agentId)
+        if (listing === null && base.task === null && base.agents.length === 0) return
+        if (listing !== null && base.task === null && base.agents.length === 0 && listing.listed.every(a => a.state !== 'running')) return
+        const restored = reduce(base, {
+          type: 'restore',
+          at: await $.clock.now(),
+          alive: listing?.alive ?? keep,
+          resumed,
+          ...(listing === null ? {} : { listed: listing.listed }),
+        })
         await writeCore($, held, restored)
         syncTimer($, restored)
         syncMotion($, restored)
@@ -680,8 +730,20 @@ function rowTask(core: CoreState, now: number, lang: Lang): Task | null {
     core.task ??
     (core.activity === null
       ? null
-      : { id: 'activity', title: MESSAGES[lang].session, phases: [], status: 'noPlan', startedAt: core.lastEventAt > 0 ? core.lastEventAt : now })
+      : { id: 'activity', title: MESSAGES[lang].session, phases: [], status: 'noPlan', startedAt: stripStartedAt(core, now) })
   )
+}
+
+/**
+ * When the strip's clock starts: the first running agent's start (the title names the agent, the time is its time, as a
+ * task bar shows the time since its work began), so it does not restart with every event or redraw. Without a running agent
+ * (main-session activity only) the last event, as before.
+ */
+function stripStartedAt(core: CoreState, now: number): number {
+  const starts = core.agents.filter(agent => agent.status === 'running' && agent.startedAt > 0).map(agent => agent.startedAt)
+  if (starts.length > 0) return Math.min(...starts)
+
+  return core.lastEventAt > 0 ? core.lastEventAt : now
 }
 
 async function terminalBandRow(

@@ -174,7 +174,7 @@ export type RowLayout = {
  * fit, the title takes all that is left after the fixed parts and a minimum for the step text, which gets the
  * remainder. The agents suffix appears only if it still fits.
  */
-export function rowLayout(task: Task, parts: RowParts, now: number, rowWidth: number, taskTitle: string, lang: Lang = 'en'): RowLayout {
+export function rowLayout(task: Task, parts: RowParts, now: number, rowWidth: number, taskTitle: string, lang: Lang = 'en', barTask: Task = task): RowLayout {
   // The longest status word and elapsed text of the language: the shape rules reserve room for them in every state.
   const wordWidth = estimateWidth(worstWord(lang))
   const elapsedWidth = estimateWidth(worstElapsed(lang))
@@ -185,7 +185,8 @@ export function rowLayout(task: Task, parts: RowParts, now: number, rowWidth: nu
   const room = rowWidth - used(TITLE_CAP)
   const wide = room >= MIN_BAR_WIDTH
   const barWidth = Math.max(MIN_BAR_WIDTH, Math.min(MAX_BAR_WIDTH, Math.round(rowWidth * BAR_SHARE), room))
-  const barBox = barBoxWidth(task, barWidth)
+  // `barTask`: what the bar draws (the strip's agent segments); the count and the time still read `task`.
+  const barBox = barBoxWidth(barTask, barWidth)
   const count = stepCountText(task)
   // The shared shape above reserves the worst elapsed text; the text budget only needs the real one.
   const tailWidth = (count === '' ? 0 : estimateWidth(count) + GAP) + estimateWidth(elapsedText(task, now, lang)) + BUTTONS

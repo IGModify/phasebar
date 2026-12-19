@@ -1,5 +1,5 @@
 import type { AgentRow, AgentStatus, Step, Task } from '../types'
-import { activeStep, nextOpenStep } from './engine'
+import { activeStep, agentStep, nextOpenStep } from './engine'
 import { clean, formatDuration, shortModel } from './format'
 import { MESSAGES } from './i18n'
 import type { Lang } from './i18n'
@@ -208,15 +208,40 @@ function agentLine(agent: AgentRow, now: number, lang: Lang): AgentLine {
  * (`onSteps`, the ids of the steps listed) are left out: their step row carries them.
  */
 export function agentRows(agents: AgentRow[], now: number, onSteps: ReadonlySet<string> = new Set(), lang: Lang = 'en'): AgentList {
+  const { shown, dropped } = listedAgents(agents, onSteps)
+
+  return {
+    rows: shown.map(agent => agentLine(agent, now, lang)),
+    more: dropped > 0 ? MESSAGES[lang].earlierAgents(dropped) : '',
+  }
+}
+
+/** The agents the list shows, in start order, and how many finished ones the cap left out. The one rule of the list and of the strip's segments. */
+export function listedAgents(agents: AgentRow[], onSteps: ReadonlySet<string> = new Set()): { shown: AgentRow[]; dropped: number } {
   const listed = agents.filter(agent => agent.stepId === undefined || !onSteps.has(agent.stepId))
   const finished = listed
     .filter(agent => agent.status !== 'running')
     .sort((x, y) => (y.endedAt ?? y.startedAt) - (x.endedAt ?? x.startedAt))
   const dropped = new Set(finished.slice(FINISHED_AGENT_CAP))
-  const shown = listed.filter(agent => !dropped.has(agent)).sort((x, y) => x.startedAt - y.startedAt)
 
-  return {
-    rows: shown.map(agent => agentLine(agent, now, lang)),
-    more: dropped.size > 0 ? MESSAGES[lang].earlierAgents(dropped.size) : '',
-  }
+  return { shown: listed.filter(agent => !dropped.has(agent)).sort((x, y) => x.startedAt - y.startedAt), dropped: dropped.size }
+}
+
+/**
+ * The task the activity strip's bar draws: one segment per agent row the expanded list shows, in the same order
+ * (the list's cap applies). Without agents (main-session activity only) the task is returned as it is: the single live line.
+ * For the bar only; the row's title, count, dot and time keep reading the strip task. `cells` (the terminal's bar width)
+ * gives each agent its own phase when the segments and a blank between them fit: the cells then stay apart, as the desktop's
+ * 2 px gap does (the desktop passes nothing: one phase). The status is 'stalled' only for its calm (slow) pulse,
+ * the strip's own; the tones are the same as 'running'.
+ */
+export function stripBarTask(task: Task, agents: AgentRow[], cells?: number): Task {
+  if (task.status !== 'noPlan') return task
+  const { shown } = listedAgents(agents)
+  if (shown.length === 0) return task
+  const steps = shown.map(agentStep)
+  const apart = cells !== undefined && steps.length * 2 - 1 <= cells
+  const phases = apart ? steps.map(step => ({ title: step.title, steps: [step] })) : [{ title: 'Agents', steps }]
+
+  return { ...task, status: 'stalled', phases }
 }

@@ -15,6 +15,16 @@ export type CoreState = {
   taskList?: TaskListState | null
 }
 
+/** One subagent of this session as the engine's list shows it (the caller leaves teammates out). */
+export type ListedAgent = {
+  id: string
+  description: string
+  subagentType: string
+  state: 'running' | 'completed' | 'failed' | 'stopped'
+  /** Start time in ms; 0 or less when the list gives none. */
+  startedAt: number
+}
+
 const EARLY_REPORT_CAP = 20
 /** Finished agent rows kept that belong to no step (agents of a session without a task); the oldest go first. */
 const UNBOUND_FINISHED_CAP = 20
@@ -40,7 +50,8 @@ export type CoreEvent =
   | { type: 'turnComplete'; isAborted: boolean; at: number }
   | { type: 'awaitingInput'; on: boolean; at: number }
   | { type: 'tick'; at: number; stallMs: number; lastPhaseStallMs: number }
-  | { type: 'restore'; at: number; alive: string[]; resumed: boolean }
+  /** `listed`: the engine's own agent list; a running one the state lacks is added, a running row it shows ended is settled by it. */
+  | { type: 'restore'; at: number; alive: string[]; resumed: boolean; listed?: ListedAgent[] }
   | { type: 'clear'; at: number }
   | { type: 'modelStep'; action: ModelAction; at: number }
   | { type: 'modelPlan'; plan: ParsedPlan; at: number }
@@ -190,6 +201,11 @@ export function waitingOnAgents(task: Task | null, agents: AgentRow[]): boolean 
 
 const AGENT_STEP_STATUS: Record<AgentRow['status'], StepStatus> = { running: 'active', completed: 'done', failed: 'error', stopped: 'pending' }
 
+/** One agent as a bar step (running = active, completed = done, failed = error, stopped = faint). */
+export function agentStep(agent: AgentRow): Step {
+  return { id: `agent:${agent.agentId}`, title: agent.description, status: AGENT_STEP_STATUS[agent.status], startedAt: agent.startedAt, ...(agent.endedAt === undefined ? {} : { endedAt: agent.endedAt }) }
+}
+
 /** Agent rows that draw an extra bar segment: started during this task and bound to no step, in start order. */
 export function segmentAgents(task: Task, agents: AgentRow[]): AgentRow[] {
   return agents.filter(agent => agent.stepId === undefined && agent.startedAt >= task.startedAt).sort((x, y) => x.startedAt - y.startedAt)
@@ -204,7 +220,7 @@ export function withAgentSegments(task: Task, agents: AgentRow[]): Task {
   if (task.status === 'noPlan' || allSteps(task).length === 0) return task
   const extra = segmentAgents(task, agents)
   if (extra.length === 0) return task
-  const steps = extra.map((agent): Step => ({ id: `agent:${agent.agentId}`, title: agent.description, status: AGENT_STEP_STATUS[agent.status], startedAt: agent.startedAt, ...(agent.endedAt === undefined ? {} : { endedAt: agent.endedAt }) }))
+  const steps = extra.map(agentStep)
 
   return { ...task, phases: [...task.phases, { title: 'Agents', steps }] }
 }
@@ -715,7 +731,34 @@ function onTick(state: CoreState, event: Extract<CoreEvent, { type: 'tick' }>): 
 // and active steps left with no running attempt go back to 'pending' (attempts kept, still claimable).
 // `resumed` (new process, state from the store): also clear activity and give the turn to the
 // person ('yourTurn'). Not resumed (hot reload, atoms survived): overlays and activity stay.
-function onRestore(state: CoreState, event: Extract<CoreEvent, { type: 'restore' }>): CoreState {
+function onRestore(start: CoreState, event: Extract<CoreEvent, { type: 'restore' }>): CoreState {
+  const listed = event.listed ?? []
+  // A row we think runs but the list shows ended: settle it through the normal report path (a finished agent closes its step).
+  let state = start
+  for (const info of listed) {
+    if (info.state === 'running') continue
+    if (state.agents.some(agent => agent.agentId === info.id && agent.status === 'running')) {
+      state = onReport(state, { type: 'report', agentId: info.id, status: info.state, at: event.at })
+    }
+  }
+  // A running agent of the list that the state never saw (the mod was off when it spawned) takes the spawn path,
+  // so it binds to a step by the usual rules (exact title, else the active list step, else its own segment/strip).
+  let out = restoreRows(state, event)
+  for (const info of listed) {
+    if (info.state !== 'running') continue
+    out = onSpawn(out, {
+      type: 'spawn',
+      agentId: info.id,
+      description: info.description,
+      subagentType: info.subagentType,
+      at: info.startedAt > 0 ? info.startedAt : event.at,
+    })
+  }
+
+  return out
+}
+
+function restoreRows(state: CoreState, event: Extract<CoreEvent, { type: 'restore' }>): CoreState {
   const alive = new Set(event.alive)
   const keeps = (agent: AgentRow): boolean => agent.status === 'running' && alive.has(agent.agentId)
   const agents = state.agents.map((agent): AgentRow => {

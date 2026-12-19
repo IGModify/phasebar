@@ -2,6 +2,7 @@ import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { AgentRow, Task } from '../types'
 import { withAgentSegments } from './engine'
+import { stripBarTask } from './expandedData'
 import { clean } from './format'
 import { displayWidth, worstElapsed, worstWord } from './i18n'
 import type { Lang } from './i18n'
@@ -108,7 +109,7 @@ function markOf(task: Task, live = false): Mark {
  * the title takes what is left after the fixed parts and a minimum step text, the step text the remainder.
  * The agents suffix appears only when it still fits.
  */
-export function terminalLayout(task: Task, columns: number, title: string, agentsText = '', lang: Lang = 'en', texts: { fixed: string; step: string; elapsed?: string } = { fixed: '', step: '' }): TerminalLayout {
+export function terminalLayout(task: Task, columns: number, title: string, agentsText = '', lang: Lang = 'en', texts: { fixed: string; step: string; elapsed?: string } = { fixed: '', step: '' }, barTask: (width: number) => Task = () => task): TerminalLayout {
   const tail = displayWidth(worstElapsed(lang)) + 4 // elapsed, two one-cell buttons and the gaps between them
   // One line: mark, title, bar, status word, step, tail: five gaps. The step count takes its room from the step title, which is the part that shrinks.
   const used = (titleCells: number): number => 1 + titleCells + displayWidth(worstWord(lang)) + MIN_STEP_CELLS + tail + GAP * 5
@@ -118,7 +119,8 @@ export function terminalLayout(task: Task, columns: number, title: string, agent
   const barWidth = Math.max(MIN_BAR_CELLS, Math.min(MAX_BAR_CELLS, Math.round(columns * BAR_SHARE), room))
   // The agents suffix only adds text at the end of the line, so it may use the room the real title leaves.
   const wide = room >= MIN_BAR_CELLS
-  const barSpan = segmentsWidth(terminalBar(task, { width: barWidth }))
+  // `barTask`: what the bar draws (the strip's agent segments); the count and the time still read `task`.
+  const barSpan = segmentsWidth(terminalBar(barTask(barWidth), { width: barWidth }))
   const count = stepCountText(task)
   // The shared shape above reserves the worst elapsed text; the text budget only needs the real one.
   const tailCells = (count === '' ? 0 : displayWidth(count) + GAP) + (texts.elapsed === undefined ? tail : displayWidth(texts.elapsed) + 4)
@@ -159,10 +161,12 @@ export function terminalRow(el: TerminalElements, task: Task, agents: AgentRow[]
   const parts = opts.expanded === true ? { ...shown, agents: '' } : shown
   // The bar and the n/m count also draw the unbound agents of the task as segments.
   const drawn = withAgentSegments(task, agents)
-  const layout = terminalLayout(drawn, columns, fullTitle, parts.agents, lang, { fixed: parts.fixed, step: parts.title, elapsed: elapsedText(task, opts.now, lang) })
+  // The strip's bar: one segment per agent row of the expanded list (a plain task: the same as `drawn`).
+  const barTask = (width: number): Task => stripBarTask(task, agents, width)
+  const layout = terminalLayout(drawn, columns, fullTitle, parts.agents, lang, { fixed: parts.fixed, step: parts.title, elapsed: elapsedText(task, opts.now, lang) }, barTask)
   const title = cut(fullTitle, layout.titleCells)
   const stepText = cut(parts.title, layout.stepCells)
-  const segments: Segment[] = terminalBar(drawn, { width: layout.barWidth, ...(live ? { live } : {}), ...(opts.frame === undefined ? {} : { frame: opts.frame }) })
+  const segments: Segment[] = terminalBar(task.status === 'noPlan' ? barTask(layout.barWidth) : drawn, { width: layout.barWidth, ...(live ? { live } : {}), ...(opts.frame === undefined ? {} : { frame: opts.frame }) })
   const mark = markOf(task, live)
 
   const markEl = (

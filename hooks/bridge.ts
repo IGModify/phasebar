@@ -55,10 +55,10 @@ async function record($: EngineInterface, where: string, message: string): Promi
  * step of the reporting fails, the next one is tried, down to `$.ui.status`. Returns whether the
  * error reached the store.
  */
-export async function report($: EngineInterface, where: string, error: unknown): Promise<boolean> {
+export async function report($: EngineInterface, where: string, error: unknown, quiet = false): Promise<boolean> {
   const message = messageOf(error)
   try {
-    $.ui.toast(`phasebar: ${where}: ${message}`.slice(0, 160))
+    if (!quiet) $.ui.toast(`phasebar: ${where}: ${message}`.slice(0, 160))
   } catch (toastError) {
     // The toast is only a convenience; the store record below is what matters.
     void toastError
