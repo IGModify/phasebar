@@ -61,8 +61,6 @@ export type CoreEvent =
   | { type: 'turnStart'; at: number }
   | { type: 'turnComplete'; isAborted: boolean; at: number }
   | { type: 'awaitingInput'; on: boolean; at: number }
-  /** `streaming`: a model request is in flight and its stream is alive (thinking or text arriving): that is work, never a stall. */
-  | { type: 'tick'; at: number; stallMs: number; lastPhaseStallMs: number; streaming?: boolean }
   /** The main session's model, as a model request names it; only a change matters. */
   | { type: 'mainModel'; model: string; at: number }
   /** `listed`: the engine's own agent list; a running one the state lacks is added, a running row it shows ended is settled by it. */
@@ -209,8 +207,8 @@ function allDone(task: Task): boolean {
 
 /**
  * True when every step is done but an agent (bound or not) is still running: the task is not finished yet.
- * Its status stays running (or stalled/yourTurn per the usual overlays) and turns done when the last agent reports.
- * No new timeout: a stuck agent is caught by the existing stall logic (tick), as for any open step.
+ * Its status stays running (or yourTurn per the usual overlays) and turns done when the last agent reports.
+ * There is no timeout: a running agent or background task is work, however quiet it is.
  */
 export function waitingOnAgents(task: Task | null, agents: AgentRow[]): boolean {
   return task !== null && task.status !== 'done' && allDone(task) && runsAgent(agents)
@@ -257,19 +255,30 @@ function withoutTool(row: AgentRow): AgentRow {
   return rest
 }
 
-function withoutOverlay(task: Task, key: 'awaiting' | 'turnEnd' | 'stalled'): Task {
+function withoutOverlay(task: Task, key: 'awaiting' | 'turnEnd'): Task {
   const copy: Task = { ...task }
   delete copy[key]
 
   return copy
 }
 
+/** A stored task from before the stalled state existed: 'stalled' (status or flag) is running now. Anything else is untouched. */
+export function dropStalled(task: Task | null): Task | null {
+  if (task === null) return null
+  const old = task as { status: string; stalled?: unknown }
+  if (old.status !== 'stalled' && !('stalled' in old)) return task
+  const { stalled: _stalled, ...rest } = old
+  void _stalled
+
+  return { ...(rest as unknown as Task), status: old.status === 'stalled' ? 'running' : task.status }
+}
+
 /**
  * Task status is never set directly by events; it is derived here from steps, agents and the
- * overlay flags (awaiting, turnEnd, stalled). Precedence, highest first:
- * done > awaitingInput > error > yourTurn/paused > stalled > running.
+ * overlay flags (awaiting, turnEnd). Precedence, highest first:
+ * done > awaitingInput > error > yourTurn/paused > running.
  * - yourTurn: the main turn ended AND no agent runs. While an agent runs the turn is not the person's (Claude
- *   continues when it reports), so the status stays running/stalled; the turnEnd flag is kept, and the
+ *   continues when it reports), so the status stays running; the turnEnd flag is kept, and the
  *   last report settles it to yourTurn (or done). A new main turn clears the flag. 'paused' (aborted) is unaffected.
  * - done: every step is done and no agent is running. Drops all overlays. Not terminal: an agent running while the task
  *   is done (a spawn after the finish, or stored state) reopens it as running (waiting on agents) until the last report.
@@ -287,7 +296,7 @@ function settle(current: Task, agents: AgentRow[], at: number): Task {
     task = { ...open, status: 'running' }
   }
   if (allDone(task) && !runsAgent(agents)) {
-    return { ...withoutOverlay(withoutOverlay(withoutOverlay(task, 'awaiting'), 'turnEnd'), 'stalled'), status: 'done', endedAt: at }
+    return { ...withoutOverlay(withoutOverlay(task, 'awaiting'), 'turnEnd'), status: 'done', endedAt: at }
   }
   const hasError = allSteps(task).some(
     step => step.status === 'error' && !agents.some(agent => agent.stepId === step.id && agent.status === 'running'),
@@ -296,7 +305,6 @@ function settle(current: Task, agents: AgentRow[], at: number): Task {
   if (task.awaiting === true) status = 'awaitingInput'
   else if (hasError) status = 'error'
   else if (task.turnEnd === 'paused' || (task.turnEnd === 'yourTurn' && !runsAgent(agents))) status = task.turnEnd
-  else if (task.stalled === true) status = 'stalled'
 
   return status === task.status ? task : { ...task, status }
 }
@@ -788,20 +796,6 @@ function onAwaitingInput(state: CoreState, event: Extract<CoreEvent, { type: 'aw
   return { ...state, task: withoutOverlay(task, 'awaiting') }
 }
 
-function onTick(state: CoreState, event: Extract<CoreEvent, { type: 'tick' }>): CoreState {
-  const task = state.task
-  if (task === null || task.status !== 'running') return state
-  // A live model stream (the main model or an agent thinking or writing) is work: it keeps the stall clock at zero,
-  // so a stall can only start once the stream has been quiet for the full threshold.
-  if (event.streaming === true) return { ...state, lastEventAt: event.at }
-  const phaseNo = phaseIndexOf(task, allSteps(task).findIndex(step => step.status === 'active'))
-  const inLastPhase = task.phases.length > 0 && phaseNo === task.phases.length - 1
-  const threshold = inLastPhase ? event.lastPhaseStallMs : event.stallMs
-  if (event.at - state.lastEventAt < threshold) return state
-
-  return { ...state, task: settle({ ...task, stalled: true }, state.agents, event.at) }
-}
-
 // Reconcile with the engine after a load. `alive` = agent ids the engine still runs.
 // Running rows in `alive` are left whole (a later report attaches normally). Other running rows
 // become 'stopped' (kept as history; their steps do NOT turn to 'error'), their open attempts close,
@@ -884,7 +878,7 @@ function restoreRows(state: CoreState, event: Extract<CoreEvent, { type: 'restor
   return { ...state, task, agents, activity: event.resumed ? null : state.activity }
 }
 
-function apply(state: CoreState, event: Exclude<CoreEvent, { type: 'tick' }>): CoreState {
+function apply(state: CoreState, event: CoreEvent): CoreState {
   switch (event.type) {
     case 'plan':
       // A task list already draws the bar: a plan-mode plan only builds one while there is no list.
@@ -939,11 +933,9 @@ function stampMainModel(task: Task, model: string, at: number): Task {
 }
 
 export function reduce(state: CoreState, event: CoreEvent): CoreState {
-  if (event.type === 'tick') return onTick(state, event)
   const next = apply(state, event)
   const stamped = next.task === null || next.mainModel === undefined ? next.task : stampMainModel(next.task, next.mainModel, event.at)
-  // Any non-tick event ends a stall, then the status is re-derived.
-  const task = stamped === null ? null : settle(withoutOverlay(stamped, 'stalled'), next.agents, event.at)
+  const task = stamped === null ? null : settle(stamped, next.agents, event.at)
 
   return { ...next, task, lastEventAt: event.at }
 }

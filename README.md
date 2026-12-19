@@ -11,7 +11,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-2F6FEB?style=flat-square)](LICENSE)
 [![Claude Code mod](https://img.shields.io/badge/Claude%20Code-mod-555?style=flat-square)](#install)
-[![Version 0.4.1](https://img.shields.io/badge/version-0.4.1-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
+[![Version 0.4.2](https://img.shields.io/badge/version-0.4.2-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
 
 </div>
 
@@ -25,7 +25,7 @@ Claude Code's built-in task card is a static list inside the transcript, and it 
 - **Subagents on steps.** A subagent works on a step when its description equals the step title, or when it starts while one task-list step is active. A subagent resumed by a follow-up message picks its step up again. Any other subagent adds its own segment after the steps, and the `done/total` count includes it.
 - **Background tasks.** A shell command that runs in the background (`run_in_background`, or moved there with Ctrl+B) and a Monitor are tracked like subagents: one row in the expanded list (the task's description, else its command; the detail says `shell` or `monitor`) and one segment in the bar, blue while it runs, green when it finishes, red when it fails, faint when it is stopped. They bind to a step by the same rules as subagents, except that a plan step is never claimed by order.
 - **Models and time.** Shows the main session's model and each agent's model, and elapsed time.
-- **Honest states.** Running, your turn, waiting for input, stalled, error, stopped, done.
+- **Honest states.** Running, your turn, waiting for input, error, stopped, done.
 - **Activity strip.** With no task list or plan, a thin strip shows what agents and the main session are doing.
 - **Built-in task card hidden.** The `hideTaskCard` option (on by default) hides Claude Code's own task-list card in the transcript, because the bar replaces it.
 - **Quiet motion.** A calm opacity pulse on the active segment while it runs; off under reduced motion. Colour only says state.
@@ -36,7 +36,7 @@ The UI ships in 10 languages (see [Languages](#languages)).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/states-dark.svg">
-  <img src="assets/states-light.svg" alt="phasebar progress bar in each state for Claude Code tasks: running, your turn, waiting for input, stalled, error, stopped, done and no plan">
+  <img src="assets/states-light.svg" alt="phasebar progress bar in each state for Claude Code tasks: running, your turn, waiting for input, error, stopped, done and no plan">
 </picture>
 
 | State | Label shown | Meaning |
@@ -44,7 +44,6 @@ The UI ships in 10 languages (see [Languages](#languages)).
 | Running | the active step title | An agent or the main session is working on a step. While a subagent runs, the text names it instead of the next list item (one agent: its description; several: `2 agents · <tool>`); a step-bound agent keeps the step title. |
 | Your turn | `Your turn · <next step>` | The main turn ended, no subagent is running, and the next open step is yours to start. |
 | Waiting for input | `Waiting for input` | Claude is waiting for your answer or a permission. |
-| Stalled | `waiting · <step>` | The active step has been silent past `stallSeconds`; the pulse slows down. |
 | Error | `Error · <step>` | A step's agent failed. |
 | Stopped | `Stopped` | The run was interrupted; every segment turns faint gray. |
 | Done | none | Every segment green and a check; the text and the count are left out on purpose. A task is not done while a subagent runs; it finishes when the last one reports, and reopens if a new subagent starts in the same turn. A background task (a dev server, a watch) never holds the bar open: it keeps its row and segment but does not count as a running subagent. Once a new message or new work (a tool call) begins, the finished bar leaves and the live strip shows the work. |
@@ -69,7 +68,6 @@ Press the chevron on the row to open the phase list. Only the active phase lists
 | Moment | Motion |
 | --- | --- |
 | Running | The active segment fades from full to 45% opacity and back, 1.4 s per cycle. |
-| Stalled | The same pulse, slowed to 2.4 s; the segment stays blue. |
 
 Nothing else moves. Under `prefers-reduced-motion`, or with `shimmer` off, the bar is still.
 
@@ -125,11 +123,10 @@ In the desktop app, where `/plugin` does not run: click + next to the prompt box
 | `showAgents` | on | Shows subagent rows, agent info on step rows, and the agent count. |
 | `hideTaskCard` | on | Hides the host's own task-list rows in the transcript (`update_plan`, `TodoWrite`, `TaskCreate`, `TaskUpdate`), since the bar shows the same progress. Errored calls and the expanded view (ctrl+o) still show them. |
 | `doneSeconds` | 60 | Seconds a finished bar stays visible (0 to 86400). 0 keeps it until the next message. |
-| `stallSeconds` | 60 | Seconds of silence before the bar shows "waiting" (minimum 10; at most 30 in the last phase). |
 
 ## Commands
 
-- `/phasebar`: show the bar and the activity strip again after you closed them with the x.
+- `/phasebar`: hide or show the bar and the activity strip. It stays hidden until you type it again.
 - `/phasebar-clear`: remove the bar and the subagent and background task rows.
 - `/phasebar-report`: turn layer 2 reporting on or off for this session.
 

@@ -116,7 +116,7 @@ export function terminalBar(task: Task, opts: { width: number; frame?: number; l
         phases.map(phase => phase.steps.length),
         width - (phases.length - 1),
       )
-  const pulse = opts.frame !== undefined && (task.status === 'running' || task.status === 'stalled') && pulseDim(opts.frame)
+  const pulse = opts.frame !== undefined && task.status === 'running' && pulseDim(opts.frame)
   const cells: Cell[] = []
   // A short plan (one cell per step would leave the bar under MIN_BAR_SPAN_CELLS): stretch every step to 2+ cells,
   // one blank between steps, two between phases. Skipped when the width cannot hold 2 cells per step plus the gaps.

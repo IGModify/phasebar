@@ -101,16 +101,16 @@ export function rowParts(task: Task, agents: AgentRow[], activity: string | null
   const stepId = activeStep(task)?.id
   const sameWork = stepId !== undefined && on.every(agent => agent.stepId === stepId)
   const word = status.word === '' || status.word.endsWith('·') ? status.word : `${status.word} ·`
-  if (waitingOnAgents(task, agents) && (task.status === 'running' || task.status === 'stalled' || task.status === 'yourTurn')) {
+  if (waitingOnAgents(task, agents) && (task.status === 'running' || task.status === 'yourTurn')) {
     return { fixed: word, title: clean(agentText(on, agents, lang)), agents: '' }
   }
   // `agentsListed`: the expanded view lists the agents, so the row keeps the step title.
-  if (on.length > 0 && !sameWork && !agentsListed && (task.status === 'running' || task.status === 'stalled' || task.status === 'error')) {
+  if (on.length > 0 && !sameWork && !agentsListed && (task.status === 'running' || task.status === 'error')) {
     return { fixed: word, title: clean(agentText(on, agents, lang)), agents: '' }
   }
 
   // No agent runs: the main session works the active step, so its model takes the suffix's place.
-  const model = running === '' && (task.status === 'running' || task.status === 'stalled') ? mainModelOf(activeStep(task)) : ''
+  const model = running === '' && (task.status === 'running') ? mainModelOf(activeStep(task)) : ''
 
   return { fixed: status.word, title: clean(status.title), agents: running === '' ? model : running }
 }
@@ -128,8 +128,8 @@ const TITLE_CAP = 100
 export const GAP_DOT = 8
 export const GAP = 12
 const DOT = 14
-/** The toggle and the close button (16 each) and the two gaps around them. */
-const BUTTONS = 56
+/** The toggle button (16) and the gap before it. */
+const BUTTONS = 28
 const MIN_STEP_TITLE = 80
 /** Least room the step text keeps when the title and the step text compete (px). */
 export const MIN_STEP_PX = 80

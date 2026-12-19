@@ -16,17 +16,10 @@ export type Settings = {
   hideTaskCard: boolean
   /** Milliseconds a finished bar stays; 0 keeps it until the next message. */
   doneMs: number
-  /** Milliseconds without any event before a task counts as stalled. */
-  stallMs: number
-  /** The stall threshold of the last phase: the setting, but at most 30 s. */
-  lastPhaseStallMs: number
 }
 
 export const DEFAULT_DONE_SECONDS = 60
-export const DEFAULT_STALL_SECONDS = 60
-export const MIN_STALL_SECONDS = 10
 export const MAX_SECONDS = 86_400
-export const LAST_PHASE_STALL_SECONDS = 30
 
 /** A whole number from `options`, clamped to [min, max]; a missing, non-numeric or non-finite value gives the fallback. */
 function whole(value: unknown, fallback: number, min: number, max: number): number {
@@ -36,8 +29,6 @@ function whole(value: unknown, fallback: number, min: number, max: number): numb
 }
 
 export function readSettings(options: Readonly<Record<string, unknown>>): Settings {
-  const stallSeconds = whole(options['stallSeconds'], DEFAULT_STALL_SECONDS, MIN_STALL_SECONDS, MAX_SECONDS)
-
   return {
     lang: resolveLang(options['language']),
     reporting: options['reporting'] === true,
@@ -45,8 +36,6 @@ export function readSettings(options: Readonly<Record<string, unknown>>): Settin
     showAgents: options['showAgents'] !== false,
     hideTaskCard: options['hideTaskCard'] !== false,
     doneMs: whole(options['doneSeconds'], DEFAULT_DONE_SECONDS, 0, MAX_SECONDS) * 1000,
-    stallMs: stallSeconds * 1000,
-    lastPhaseStallMs: Math.min(stallSeconds, LAST_PHASE_STALL_SECONDS) * 1000,
   }
 }
 

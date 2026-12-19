@@ -254,8 +254,7 @@ export function listedAgents(agents: AgentRow[], onSteps: ReadonlySet<string> = 
  * the task is returned as it is: the single live line.
  * For the bar only; the row's title, count, dot and time keep reading the strip task. `cells` (the terminal's bar width)
  * gives each agent its own phase when the segments and a blank between them fit: the cells then stay apart, as the desktop's
- * 2 px gap does (the desktop passes nothing: one phase). The status is 'stalled' only for its calm (slow) pulse,
- * the strip's own; the tones are the same as 'running'.
+ * 2 px gap does (the desktop passes nothing: one phase). The task is marked `calm` for the strip's own slow pulse; the status and tones are those of 'running'.
  */
 export function stripBarTask(task: Task, agents: AgentRow[], cells?: number, main = false): Task {
   if (task.status !== 'noPlan') return task
@@ -267,5 +266,5 @@ export function stripBarTask(task: Task, agents: AgentRow[], cells?: number, mai
   const apart = cells !== undefined && steps.length * 2 - 1 <= cells
   const phases = apart ? steps.map(step => ({ title: step.title, steps: [step] })) : [{ title: 'Agents', steps }]
 
-  return { ...task, status: 'stalled', phases }
+  return { ...task, status: 'running', calm: true, phases }
 }

@@ -40,7 +40,7 @@ export const MIN_SEGMENT_WIDTH = 4
 export const MIN_BAR_PX = 120
 const SEGMENT_RADIUS = 1
 const PULSE_SECONDS = 1.4
-const PULSE_STALLED_SECONDS = 2.4
+const PULSE_CALM_SECONDS = 2.4
 
 export type Palette = {
   /** Pending steps: the faint hairline. */
@@ -192,7 +192,7 @@ function styleSheet(p: string, theme: BarTheme, motion = true): string {
     `.${p} .dg{fill:var(--gy)}`,
     `.${p} .ac{fill:var(--se)}`,
     ...(motion ? [`.${p} .pu{animation:${p}pu ${PULSE_SECONDS}s ease-in-out infinite}`,
-    `.${p} .pu.sl{animation-duration:${PULSE_STALLED_SECONDS}s}`,
+    `.${p} .pu.sl{animation-duration:${PULSE_CALM_SECONDS}s}`,
     `@keyframes ${p}pu{0%,100%{opacity:1}50%{opacity:.45}}`,
     // Reduce motion: the pulse is off, the bar is still.
     `@media (prefers-reduced-motion:reduce){.${p} .pu{animation:none}}`] : []),
@@ -246,7 +246,7 @@ export function barSvg(task: Task, opts: BarOptions): string {
 
   const tones = segmentTones(task)
   const lang = opts.lang ?? 'en'
-  const live = task.status === 'running' || task.status === 'stalled'
+  const live = task.status === 'running'
   const pulsing = opts.shimmer && live
   let body = ''
   let phase = -1
@@ -257,7 +257,7 @@ export function barSvg(task: Task, opts: BarOptions): string {
       body += `<g><title>${escapeXml(segment.phaseTitle)}</title>`
     }
     const tone = tones.get(segment.step.id) ?? 'pending'
-    const pulse = pulsing && tone === 'active' ? ` pu${task.status === 'stalled' ? ' sl' : ''}` : ''
+    const pulse = pulsing && tone === 'active' ? ` pu${task.calm === true ? ' sl' : ''}` : ''
     const faded = segment.step.removedInRevision === true ? ' opacity=".45"' : ''
     // Whole pixels too: each edge rounds on its own, so gaps stay 2 px / 6 px and nothing blurs.
     const left = Math.round(segment.x)

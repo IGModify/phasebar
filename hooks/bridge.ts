@@ -1,7 +1,7 @@
 import type { EngineInterface } from 'claude-code'
 
 import type { AgentRow, Task } from '../types'
-import { activeStep, nextOpenStep, progress } from './engine'
+import { activeStep, dropStalled, nextOpenStep, progress } from './engine'
 import type { CoreState } from './engine'
 import { runningAgentsText, runningCountText } from './expandedData'
 import { MESSAGES } from './i18n'
@@ -127,7 +127,7 @@ export function parseStored(value: unknown): CoreState | null {
   if (!isCoreShape(value)) return null
   const rec = value as CoreState
 
-  const state: CoreState = { task: rec.task, agents: rec.agents, lastEventAt: rec.lastEventAt, activity: typeof rec.activity === 'string' ? rec.activity : null }
+  const state: CoreState = { task: dropStalled(rec.task), agents: rec.agents, lastEventAt: rec.lastEventAt, activity: typeof rec.activity === 'string' ? rec.activity : null }
   const list = parseStoredList(rec.taskList)
   if (list !== null) state.taskList = list
   if (typeof rec.turnStartedAt === 'number' && rec.turnStartedAt > 0) state.turnStartedAt = rec.turnStartedAt
@@ -231,11 +231,6 @@ export function statusParts(task: Task, lang: Lang = 'en'): StatusParts {
       return { word: '', title: '' }
     case 'running':
       return { word: '', title: activeStep(task)?.title ?? '' }
-    case 'stalled': {
-      const title = activeStep(task)?.title ?? ''
-
-      return { word: title === '' ? words.stalled : `${words.stalled} ·`, title }
-    }
     case 'yourTurn': {
       const next = nextOpenStep(task)
 

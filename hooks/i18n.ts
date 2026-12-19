@@ -20,7 +20,6 @@ export type MarkWord = 'done' | 'active' | 'pending' | 'error' | 'stopped'
 export interface Messages {
   /** Status words of the row. The ones that take a step title after them get " ·" added by the code. */
   yourTurn: string
-  stalled: string
   error: string
   awaitingInput: string
   paused: string
@@ -53,7 +52,7 @@ export interface Messages {
   counter: (phase: number, phases: number, done: number, total: number) => string
   /** Replies of the slash commands. */
   reply: {
-    showing: string
+    hidden: string
     shown: string
     nothing: string
     cleared: string
@@ -81,7 +80,6 @@ function ru(n: number, one: string, few: string, many: string): string {
 
 const EN: Messages = {
   yourTurn: 'Your turn',
-  stalled: 'waiting',
   error: 'Error',
   awaitingInput: 'Waiting for input',
   paused: 'Stopped',
@@ -101,7 +99,7 @@ const EN: Messages = {
   earlierAgents: n => `+${n} earlier ${n === 1 ? 'agent' : 'agents'}`,
   counter: (p, c, d, t) => `Phase ${p}/${c} · ${d}/${t} ${t === 1 ? 'step' : 'steps'} done`,
   reply: {
-    showing: 'The bar is already showing. Its x hides it.',
+    hidden: 'Progress bar hidden. /phasebar brings it back.',
     shown: 'Progress bar shown.',
     nothing: 'There is no bar to show.',
     cleared: 'Bar cleared.',
@@ -109,7 +107,7 @@ const EN: Messages = {
     reportOff: 'Reporting is off for this session.',
   },
   describe: {
-    phasebar: 'Shows the progress bar again after you closed it.',
+    phasebar: 'Hides or shows the progress bar.',
     clear: 'Removes the progress bar and the subagent rows.',
     report: "Turns the model's progress reporting (layer 2) on or off for this session.",
   },
@@ -117,7 +115,6 @@ const EN: Messages = {
 
 const TR: Messages = {
   yourTurn: 'Sıra sende',
-  stalled: 'bekliyor',
   error: 'Hata',
   awaitingInput: 'Girdi bekliyor',
   paused: 'Durduruldu',
@@ -137,7 +134,7 @@ const TR: Messages = {
   earlierAgents: n => `+${n} önceki ajan`,
   counter: (p, c, d, t) => `Aşama ${p}/${c} · ${d}/${t} adım bitti`,
   reply: {
-    showing: 'Çubuk zaten görünüyor. Çubuktaki x onu gizler.',
+    hidden: 'Çubuk gizlendi. /phasebar ile geri açılır.',
     shown: 'İlerleme çubuğu gösteriliyor.',
     nothing: 'Gösterilecek bir çubuk yok.',
     cleared: 'Çubuk kaldırıldı.',
@@ -145,7 +142,7 @@ const TR: Messages = {
     reportOff: 'Raporlama bu oturum için kapalı.',
   },
   describe: {
-    phasebar: 'Kapattığın ilerleme çubuğunu yeniden gösterir.',
+    phasebar: 'İlerleme çubuğunu gizler veya gösterir.',
     clear: 'İlerleme çubuğunu ve alt ajan satırlarını kaldırır.',
     report: 'Modelin ilerleme raporlamasını (katman 2) bu oturum için açar ya da kapatır.',
   },
@@ -153,7 +150,6 @@ const TR: Messages = {
 
 const ES: Messages = {
   yourTurn: 'Tu turno',
-  stalled: 'en espera',
   error: 'Error',
   awaitingInput: 'Esperando respuesta',
   paused: 'Detenido',
@@ -173,7 +169,7 @@ const ES: Messages = {
   earlierAgents: n => `+${n} ${n === 1 ? 'agente anterior' : 'agentes anteriores'}`,
   counter: (p, c, d, t) => `Fase ${p}/${c} · ${d}/${t} ${t === 1 ? 'paso hecho' : 'pasos hechos'}`,
   reply: {
-    showing: 'La barra ya se ve. La x de la barra la oculta.',
+    hidden: 'Barra oculta. /phasebar la vuelve a mostrar.',
     shown: 'Barra de progreso visible.',
     nothing: 'No hay ninguna barra que mostrar.',
     cleared: 'Barra eliminada.',
@@ -181,7 +177,7 @@ const ES: Messages = {
     reportOff: 'El informe está desactivado en esta sesión.',
   },
   describe: {
-    phasebar: 'Vuelve a mostrar la barra de progreso que cerraste.',
+    phasebar: 'Oculta o muestra la barra de progreso.',
     clear: 'Quita la barra de progreso y las filas de subagentes.',
     report: 'Activa o desactiva en esta sesión el informe de progreso del modelo (capa 2).',
   },
@@ -189,7 +185,6 @@ const ES: Messages = {
 
 const ZH: Messages = {
   yourTurn: '轮到你',
-  stalled: '等待中',
   error: '错误',
   awaitingInput: '等待输入',
   paused: '已停止',
@@ -209,7 +204,7 @@ const ZH: Messages = {
   earlierAgents: n => `+${n} 个更早的代理`,
   counter: (p, c, d, t) => `阶段 ${p}/${c} · 已完成 ${d}/${t} 步`,
   reply: {
-    showing: '进度条已在显示。点击条上的 x 可隐藏。',
+    hidden: '进度条已隐藏。输入 /phasebar 可重新显示。',
     shown: '进度条已显示。',
     nothing: '没有可显示的进度条。',
     cleared: '进度条已清除。',
@@ -217,7 +212,7 @@ const ZH: Messages = {
     reportOff: '本会话已关闭汇报。',
   },
   describe: {
-    phasebar: '重新显示你关闭的进度条。',
+    phasebar: '隐藏或显示进度条。',
     clear: '移除进度条和子代理行。',
     report: '为本会话开启或关闭模型的进度汇报（第 2 层）。',
   },
@@ -225,7 +220,6 @@ const ZH: Messages = {
 
 const JA: Messages = {
   yourTurn: 'あなたの番',
-  stalled: '待機中',
   error: 'エラー',
   awaitingInput: '入力待ち',
   paused: '停止',
@@ -245,7 +239,7 @@ const JA: Messages = {
   earlierAgents: n => `+${n} 件の過去のエージェント`,
   counter: (p, c, d, t) => `フェーズ ${p}/${c} · ${d}/${t} ステップ完了`,
   reply: {
-    showing: 'バーはすでに表示されています。バーの x で非表示にできます。',
+    hidden: 'バーを非表示にしました。/phasebar で再表示できます。',
     shown: '進捗バーを表示しています。',
     nothing: '表示できるバーがありません。',
     cleared: 'バーを削除しました。',
@@ -253,7 +247,7 @@ const JA: Messages = {
     reportOff: 'このセッションでは報告がオフです。',
   },
   describe: {
-    phasebar: '閉じた進捗バーを再表示します。',
+    phasebar: '進捗バーを非表示または表示します。',
     clear: '進捗バーとサブエージェントの行を削除します。',
     report: 'このセッションでモデルの進捗報告（レイヤー2）をオン/オフします。',
   },
@@ -261,7 +255,6 @@ const JA: Messages = {
 
 const DE: Messages = {
   yourTurn: 'Du bist dran',
-  stalled: 'wartet',
   error: 'Fehler',
   awaitingInput: 'Wartet auf Eingabe',
   paused: 'Gestoppt',
@@ -281,7 +274,7 @@ const DE: Messages = {
   earlierAgents: n => `+${n} ${n === 1 ? 'früherer Agent' : 'frühere Agenten'}`,
   counter: (p, c, d, t) => `Phase ${p}/${c} · ${d}/${t} ${t === 1 ? 'Schritt' : 'Schritte'} erledigt`,
   reply: {
-    showing: 'Die Leiste ist schon sichtbar. Das x auf der Leiste blendet sie aus.',
+    hidden: 'Leiste ausgeblendet. /phasebar zeigt sie wieder an.',
     shown: 'Fortschrittsleiste wird angezeigt.',
     nothing: 'Es gibt keine Leiste zum Anzeigen.',
     cleared: 'Leiste entfernt.',
@@ -289,7 +282,7 @@ const DE: Messages = {
     reportOff: 'Berichte sind für diese Sitzung aus.',
   },
   describe: {
-    phasebar: 'Zeigt die geschlossene Fortschrittsleiste wieder an.',
+    phasebar: 'Blendet die Fortschrittsleiste aus oder ein.',
     clear: 'Entfernt die Fortschrittsleiste und die Subagent-Zeilen.',
     report: 'Schaltet die Fortschrittsberichte des Modells (Ebene 2) für diese Sitzung an oder aus.',
   },
@@ -297,7 +290,6 @@ const DE: Messages = {
 
 const RU: Messages = {
   yourTurn: 'Ваш ход',
-  stalled: 'ожидание',
   error: 'Ошибка',
   awaitingInput: 'Ждёт ввода',
   paused: 'Остановлено',
@@ -317,7 +309,7 @@ const RU: Messages = {
   earlierAgents: n => `+${n} ${ru(n, 'прежний агент', 'прежних агента', 'прежних агентов')}`,
   counter: (p, c, d, t) => `Этап ${p}/${c} · готово ${d}/${t} шагов`,
   reply: {
-    showing: 'Индикатор уже показан. Крестик на нём скрывает его.',
+    hidden: 'Индикатор скрыт. /phasebar возвращает его.',
     shown: 'Индикатор прогресса показан.',
     nothing: 'Нет индикатора для показа.',
     cleared: 'Индикатор удалён.',
@@ -325,7 +317,7 @@ const RU: Messages = {
     reportOff: 'Отчёты выключены для этой сессии.',
   },
   describe: {
-    phasebar: 'Снова показывает закрытый индикатор прогресса.',
+    phasebar: 'Скрывает или показывает индикатор прогресса.',
     clear: 'Убирает индикатор прогресса и строки субагентов.',
     report: 'Включает или выключает отчёты модели о прогрессе (уровень 2) для этой сессии.',
   },
@@ -333,7 +325,6 @@ const RU: Messages = {
 
 const FR: Messages = {
   yourTurn: 'À vous',
-  stalled: 'en attente',
   error: 'Erreur',
   awaitingInput: 'Attend votre saisie',
   paused: 'Arrêté',
@@ -353,7 +344,7 @@ const FR: Messages = {
   earlierAgents: n => `+${n} ${n < 2 ? 'agent précédent' : 'agents précédents'}`,
   counter: (p, c, d, t) => `Phase ${p}/${c} · ${d}/${t} ${t < 2 ? 'étape terminée' : 'étapes terminées'}`,
   reply: {
-    showing: 'La barre est déjà visible. Son x la masque.',
+    hidden: 'Barre masquée. /phasebar la réaffiche.',
     shown: 'Barre de progression affichée.',
     nothing: 'Aucune barre à afficher.',
     cleared: 'Barre supprimée.',
@@ -361,7 +352,7 @@ const FR: Messages = {
     reportOff: 'Le suivi est désactivé pour cette session.',
   },
   describe: {
-    phasebar: 'Réaffiche la barre de progression que vous avez fermée.',
+    phasebar: 'Masque ou affiche la barre de progression.',
     clear: 'Supprime la barre de progression et les lignes de sous-agents.',
     report: 'Active ou désactive le suivi de progression du modèle (couche 2) pour cette session.',
   },
@@ -369,7 +360,6 @@ const FR: Messages = {
 
 const PT: Messages = {
   yourTurn: 'Sua vez',
-  stalled: 'aguardando',
   error: 'Erro',
   awaitingInput: 'Aguardando entrada',
   paused: 'Parado',
@@ -389,7 +379,7 @@ const PT: Messages = {
   earlierAgents: n => `+${n} ${n === 1 ? 'agente anterior' : 'agentes anteriores'}`,
   counter: (p, c, d, t) => `Fase ${p}/${c} · ${d}/${t} ${t === 1 ? 'etapa concluída' : 'etapas concluídas'}`,
   reply: {
-    showing: 'A barra já está visível. O x da barra oculta-a.',
+    hidden: 'Barra oculta. /phasebar mostra-a de novo.',
     shown: 'Barra de progresso visível.',
     nothing: 'Não há barra para mostrar.',
     cleared: 'Barra removida.',
@@ -397,7 +387,7 @@ const PT: Messages = {
     reportOff: 'O relatório está desativado nesta sessão.',
   },
   describe: {
-    phasebar: 'Mostra de novo a barra de progresso que você fechou.',
+    phasebar: 'Oculta ou mostra a barra de progresso.',
     clear: 'Remove a barra de progresso e as linhas de subagentes.',
     report: 'Ativa ou desativa nesta sessão o relatório de progresso do modelo (camada 2).',
   },
@@ -405,7 +395,6 @@ const PT: Messages = {
 
 const KO: Messages = {
   yourTurn: '내 차례',
-  stalled: '대기 중',
   error: '오류',
   awaitingInput: '입력 대기',
   paused: '중지됨',
@@ -425,7 +414,7 @@ const KO: Messages = {
   earlierAgents: n => `+이전 에이전트 ${n}개`,
   counter: (p, c, d, t) => `단계 ${p}/${c} · 작업 ${d}/${t} 완료`,
   reply: {
-    showing: '막대가 이미 표시되어 있습니다. 막대의 x로 숨깁니다.',
+    hidden: '막대를 숨겼습니다. /phasebar로 다시 표시합니다.',
     shown: '진행 막대를 표시합니다.',
     nothing: '표시할 막대가 없습니다.',
     cleared: '막대를 제거했습니다.',
@@ -433,7 +422,7 @@ const KO: Messages = {
     reportOff: '이 세션에서 보고가 꺼져 있습니다.',
   },
   describe: {
-    phasebar: '닫은 진행 막대를 다시 표시합니다.',
+    phasebar: '진행 막대를 숨기거나 표시합니다.',
     clear: '진행 막대와 서브에이전트 행을 제거합니다.',
     report: '이 세션에서 모델의 진행 보고(2계층)를 켜거나 끕니다.',
   },
@@ -455,7 +444,7 @@ export const MESSAGES: Record<Lang, Messages> = {
 /** The status words a row can show, with the " ·" the ones that carry a step title get; the widest one sets the reserved room. */
 export function worstWord(lang: Lang): string {
   const m = MESSAGES[lang]
-  const words = [m.awaitingInput, m.paused, m.done, `${m.yourTurn} ·`, `${m.stalled} ·`, `${m.error} ·`]
+  const words = [m.awaitingInput, m.paused, m.done, `${m.yourTurn} ·`, `${m.error} ·`]
 
   return words.reduce((widest, word) => (displayWidth(word) > displayWidth(widest) ? word : widest))
 }

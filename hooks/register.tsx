@@ -6,7 +6,7 @@ import { endedTasks, inFlightTasks, startedTask, stoppedTaskId } from './backgro
 import type { TaskOutcome } from './background'
 import { loadOverride, parseStored, persist, report, safely, saveOverride, stripText, summaryLine, toolLabel } from './bridge'
 import { MESSAGES } from './i18n'
-import { checkModelAction, checkModelPlan, progress, reduce } from './engine'
+import { checkModelAction, checkModelPlan, dropStalled, progress, reduce } from './engine'
 import type { CoreEvent, CoreState, ListedAgent } from './engine'
 import { parsePlan } from './plan'
 import { applyTaskCalls, applyTaskListResult, readTaskCalls } from './taskList'
@@ -38,10 +38,10 @@ const earlyReports = atom(earlyReportsRef, [] as EarlyReport[])
 const taskListRef = { plugin: 'phasebar', key: 'taskList' } as const
 const taskList = atom(taskListRef, null as TaskListState | null)
 /**
- * What the person closed with the x: the id of the row that was showing ('activity' for the strip), or null
- * while nothing is closed. Scoped to that work: see `unhideOn`.
+ * Whether the person hid the bar with /phasebar. Per session; it stays until /phasebar is typed again (no new work,
+ * no timeout brings it back). The old `hiddenFor` key of earlier versions is never read.
  */
-const hiddenFor = atom({ plugin: 'phasebar', key: 'hiddenFor' } as const, null as string | null)
+const isHidden = atom({ plugin: 'phasebar', key: 'isHidden' } as const, false)
 const isExpanded = atom({ plugin: 'phasebar', key: 'isExpanded' } as const, false)
 const reportingOverride = atom(
   { plugin: 'phasebar', key: 'reportingOverride' } as const,
@@ -52,9 +52,6 @@ const activity = atom(activityRef, null as string | null)
 /** Read only by the terminal render path; the frame timer is its only writer. */
 const motionFrame = atom({ plugin: 'phasebar', key: 'motionFrame' } as const, 0)
 
-const TICK_MS = 5000
-/** A model stream that sent nothing for this many ticks (5 min) is no longer counted as work: a hung one may stall. */
-const STREAM_QUIET_TICKS = 60
 /** Terminal shimmer: at most 10 frames a second. */
 const FRAME_MS = 100
 const FRAME_WRAP = 1_000_000
@@ -73,7 +70,7 @@ type Draft = CoreEvent extends infer E ? (E extends { at: number } ? Omit<E, 'at
  */
 async function readAtoms($: EngineInterface): Promise<CoreState> {
   return {
-    task: await read($, task),
+    task: dropStalled(await read($, task)),
     agents: await read($, agents),
     lastEventAt: await read($, lastEventAt),
     activity: await read($, activity),
@@ -119,7 +116,7 @@ function isLive(core: CoreState): boolean {
   // The no-plan strip animates too while it stands for running work.
   if (core.task === null) return core.activity !== null || core.agents.some(agent => agent.status === 'running')
 
-  return core.task.status === 'running' || core.task.status === 'stalled'
+  return core.task.status === 'running'
 }
 
 /** The approved plan text of an ExitPlanMode result, or null. */
@@ -135,7 +132,6 @@ function planTextOf(result: unknown): string | null {
 let chain: Promise<void> = Promise.resolve()
 /** In-memory truth of task/agents/lastEventAt/activity/earlyReports; null until first loaded from the atoms (fresh load or hot reload). Chain only. */
 let cache: CoreState | null = null
-let timer: Timer | null = null
 let sessionId: string | null = null
 /** The settings of this load (see settings.ts); a /config change reloads the module, which reads them again. */
 let settings: Settings = readSettings({})
@@ -145,29 +141,11 @@ let doneTimer: Timer | null = null
 let motionTimer: Timer | null = null
 /** The terminal row has rendered and is not hidden: only then does the frame timer run. */
 let terminalMounted = false
-let motionSlow = false
-let motionTicks = 0
 /** The registered `progress` tool while reporting is on; null while it is off (or after a reload, which drops it). */
 let reportTool: { dispose: () => Promise<void> } | null = null
 let toolChain: Promise<void> = Promise.resolve()
-/**
- * Model requests in flight (the main model's and the agents'), keyed by turn and step. `quiet` counts the ticks since
- * the stream last sent a chunk (thinking, text, tool arguments); it is reset by every chunk and costs no store write.
- */
-const streams = new Map<string, { quiet: number }>()
 /** The last main model dispatched; an unchanged model costs nothing. */
 let lastMainModel = ''
-
-/** Whether any model stream is alive (sent a chunk within STREAM_QUIET_TICKS ticks); counts the tick that asks. */
-function streamingNow(): boolean {
-  let alive = false
-  for (const stream of streams.values()) {
-    if (stream.quiet < STREAM_QUIET_TICKS) alive = true
-    stream.quiet += 1
-  }
-
-  return alive
-}
 
 // One event at a time through read -> reduce -> write, so concurrent hooks never lose an update.
 function enqueue<T>(job: () => Promise<T>): Promise<T> {
@@ -187,25 +165,6 @@ async function currentSessionId($: EngineInterface): Promise<string> {
   return sessionId
 }
 
-function syncTimer($: EngineInterface, core: CoreState): void {
-  if (isLive(core) && timer === null) {
-    timer = $.clock.every(TICK_MS, () => {
-      const streaming = streamingNow()
-      void safely($, 'tick', () => dispatch($, { type: 'tick', stallMs: settings.stallMs, lastPhaseStallMs: settings.lastPhaseStallMs, streaming }))
-    })
-  } else if (!isLive(core) && timer !== null) {
-    timer.cancel()
-    timer = null
-  }
-}
-
-function stopTick(): void {
-  if (timer !== null) {
-    timer.cancel()
-    timer = null
-  }
-}
-
 function stopMotion(): void {
   if (motionTimer !== null) {
     motionTimer.cancel()
@@ -215,17 +174,13 @@ function stopMotion(): void {
 
 /**
  * The terminal shimmer's frame timer: runs only while the terminal row is mounted (the desktop animates
- * in CSS and never gets here), the shimmer setting is on and the task is running or stalled. Any other
- * state stops it, so an idle session costs nothing. A stalled task advances every other tick (half speed).
+ * in CSS and never gets here), the shimmer setting is on and the task is running. Any other
+ * state stops it, so an idle session costs nothing.
  */
 function syncMotion($: EngineInterface, core: CoreState): void {
-  motionSlow = core.task?.status === 'stalled'
   if (!(settings.shimmer && terminalMounted && isLive(core))) return stopMotion()
   if (motionTimer !== null) return
-  motionTicks = 0
   motionTimer = $.clock.every(FRAME_MS, () => {
-    motionTicks += 1
-    if (motionSlow && motionTicks % 2 === 1) return
     void safely($, 'frame', async () => {
       await update($, motionFrame, current => (current + 1) % FRAME_WRAP)
     })
@@ -234,7 +189,7 @@ function syncMotion($: EngineInterface, core: CoreState): void {
 
 /**
  * The finished task leaves: the done timeout (or the next message with doneSeconds 0) clears it like /phasebar-clear
- * does, so the next work builds a fresh bar. It never touches the person's own close (`hiddenFor`).
+ * does, so the next work builds a fresh bar. It never touches the person's /phasebar choice (`isHidden`).
  * Only a task that is still done goes; a reopened one is also spared by `cancelDoneTimer`.
  */
 function dismissDone($: EngineInterface): void {
@@ -244,24 +199,6 @@ function dismissDone($: EngineInterface): void {
       await dispatchNow($, { type: 'clear' })
     }),
   )
-}
-
-/** The row id the bar shows for `core` ('activity' for the strip), or null when nothing shows. */
-function shownId(core: CoreState): string | null {
-  if (core.task !== null) return core.task.id
-
-  return stripText(core, settings.showAgents, settings.lang) === null ? null : 'activity'
-}
-
-/**
- * Whether this change brings a closed bar back: a new plan or task list, a new subagent, another row id (a new
- * task, or the strip appearing or going), or the task leaving done (reopened). The same task progressing stays closed.
- */
-function unhideOn(draft: Draft, before: CoreState, after: CoreState, closedFor: string): boolean {
-  if (draft.type === 'plan' || draft.type === 'spawn' || (draft.type === 'taskList' && draft.list !== null)) return true
-  if (shownId(after) !== closedFor) return true
-
-  return before.task?.status === 'done' && after.task?.status !== 'done'
 }
 
 /** One timeout per finished task: after doneSeconds the finished bar leaves. 0 keeps it until the next message. */
@@ -304,14 +241,10 @@ async function dispatchNow($: EngineInterface, draft: Draft): Promise<void> {
   const after = reduce(before, { ...draft, at })
   if (after === before) return
   await writeCore($, before, after)
-  syncTimer($, after)
   syncMotion($, after)
-  // Tool labels and stall ticks are transient: not worth a store write.
-  // New work brings a closed bar back (see unhideOn).
-  const closedFor = await read($, hiddenFor)
-  if (closedFor !== null && unhideOn(draft, before, after, closedFor)) await update($, hiddenFor, () => null)
+  // Tool labels are transient: not worth a store write.
   const droppedTask = before.task !== null && after.task === null
-  if ((draft.type !== 'tool' || droppedTask) && draft.type !== 'tick') await persist($, await currentSessionId($), after)
+  if ((draft.type !== 'tool' || droppedTask)) await persist($, await currentSessionId($), after)
   await onDoneChange($, draft, before, after, at)
 }
 
@@ -360,6 +293,29 @@ const STATE_OF: Readonly<Record<string, ListedAgent['state']>> = {
   killed: 'stopped',
 }
 
+/**
+ * Whether the engine still holds the agent: `status` is 'waiting' (on background work it owns, a plan's approval), or
+ * 'running' while its task has not ended. `taskStatus` alone would call a waiting one ended, since a subagent that
+ * ended its turn is 'completed' there whatever still holds it.
+ */
+function holdsAgent(info: { status: string; taskStatus: string }): boolean {
+  return info.status === 'waiting' || (info.status === 'running' && STATE_OF[info.taskStatus] === 'running')
+}
+
+/** True when the engine's list still holds `agentId` (see holdsAgent); false when it does not, or when the list fails (recorded). */
+async function stillWorking($: EngineInterface, agentId: string): Promise<boolean> {
+  try {
+    const info = (await $.agent.list()).find(entry => entry.id === agentId)
+
+    return info !== undefined && info.kind === 'local_agent' && holdsAgent(info)
+  } catch (error) {
+    await report($, 'agent.list', error, listErrorReported)
+    listErrorReported = true
+
+    return false
+  }
+}
+
 /** A missing or failing `$.agent.list` is reported once per load, not on every call. */
 let listErrorReported = false
 
@@ -375,7 +331,7 @@ async function listAgents($: EngineInterface): Promise<AgentListing | null> {
     const alive: string[] = []
     const listed: ListedAgent[] = []
     for (const info of list) {
-      const state = STATE_OF[info.taskStatus]
+      const state = info.kind === 'local_agent' && holdsAgent(info) ? 'running' : STATE_OF[info.taskStatus]
       if (state === 'running') alive.push(info.id)
       if (info.kind !== 'local_agent' || state === undefined) continue
       listed.push({
@@ -462,7 +418,7 @@ async function runReportTool($: EngineInterface, input: unknown): Promise<string
   }
 }
 
-/** /phasebar: shows a closed bar; says so when it already shows or when there is no bar to show. */
+/** /phasebar: a toggle. Showing -> hides it; hidden -> shows it. With no bar to show it makes the state visible and says so. */
 async function runProgress($: EngineInterface): Promise<string> {
   let text: string = MESSAGES[settings.lang].reply.nothing
   await enqueue(async () => {
@@ -478,14 +434,19 @@ async function runProgress($: EngineInterface): Promise<string> {
       }
     }
     const core = await readCore($)
-    if (core.task === null && stripText(core, true, settings.lang) === null) return
-    if ((await read($, hiddenFor)) === null) {
-      text = MESSAGES[settings.lang].reply.showing
+    if (core.task === null && stripText(core, true, settings.lang) === null) {
+      await update($, isHidden, () => false)
 
       return
     }
-    await update($, hiddenFor, () => null)
-    text = MESSAGES[settings.lang].reply.shown
+    if (await read($, isHidden)) {
+      await update($, isHidden, () => false)
+      text = MESSAGES[settings.lang].reply.shown
+
+      return
+    }
+    await update($, isHidden, () => true)
+    text = MESSAGES[settings.lang].reply.hidden
   })
 
   return text
@@ -495,7 +456,6 @@ async function runProgress($: EngineInterface): Promise<string> {
 async function runClear($: EngineInterface): Promise<string> {
   await dispatch($, { type: 'clear' })
   cancelDoneTimer()
-  stopTick()
   stopMotion()
 
   return MESSAGES[settings.lang].reply.cleared
@@ -519,13 +479,11 @@ export const register: Register = (on, options) => {
   chain = Promise.resolve()
   cache = null
   listErrorReported = false
-  timer = null
   sessionId = null
   lastWaiting = false
   doneTimer = null
   motionTimer = null
   terminalMounted = false
-  motionSlow = false
   // A reload drops the old copy's registration along with its hooks; the new copy registers again at session.start.
   reportTool = null
   toolChain = Promise.resolve()
@@ -602,7 +560,6 @@ export const register: Register = (on, options) => {
           ...(listing === null ? {} : { listed: listing.listed }),
         })
         await writeCore($, held, restored)
-        syncTimer($, restored)
         syncMotion($, restored)
         // A finished bar that was left behind goes once its doneSeconds are over (no collapse: that is for the transition).
         if (restored.task?.status === 'done') armDoneTimer($, restored.task.endedAt ?? 0, await $.clock.now())
@@ -708,9 +665,14 @@ export const register: Register = (on, options) => {
     return ran
   })
 
+  // The host also reports a stop that leaves background work the agent owns running (an interim report: the run resumes
+  // and reports again). No field of the report says so; the engine's list does. Such an agent stays running, and its later
+  // final report settles it. A list that fails is recorded and the report counts as final, as it always did.
   on('agent.report', async ($, e, next) => {
     const ran = await next(e)
-    await safely($, 'agent.report', () => dispatch($, { type: 'report', agentId: e.agentId, status: e.status }))
+    // `stillWorking` records its own failure; the report then goes on as final.
+    const interim = await stillWorking($, e.agentId).catch(() => false)
+    if (!interim) await safely($, 'agent.report', () => dispatch($, { type: 'report', agentId: e.agentId, status: e.status }))
 
     return ran
   })
@@ -755,25 +717,14 @@ export const register: Register = (on, options) => {
     return ran
   })
 
-  // One model request. Its stream (thinking, text, tool arguments) is the proof the model works: while chunks arrive
-  // the bar is never stalled (see `streams`). The main request also names the session's model, which can change with /model.
+  // One model request. The main request names the session's model, which can change with /model.
   // The chunks pass through untouched.
   on('turn.step', async function* ($, e, next) {
-    const key = `${e.turnId}:${e.index}`
-    const stream = { quiet: 0 }
-    streams.set(key, stream)
     if (e.agentId === undefined && e.model !== '' && e.model !== lastMainModel) {
       lastMainModel = e.model
       await safely($, 'turn.step', () => dispatch($, { type: 'mainModel', model: e.model }))
     }
-    try {
-      for await (const chunk of next(e)) {
-        stream.quiet = 0
-        yield chunk
-      }
-    } finally {
-      streams.delete(key)
-    }
+    for await (const chunk of next(e)) yield chunk
   })
 
   // The session's own "waiting on the person" state: permission prompts, questions, dialogs.
@@ -809,7 +760,7 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     let row: RenderElement | null = null
     try {
-      if ((await read($, hiddenFor)) !== null) {
+      if (await read($, isHidden)) {
         if (e.surface === 'terminal') {
           terminalMounted = false
           stopMotion()
@@ -897,11 +848,6 @@ async function terminalBandRow(
         await update($, isExpanded, current => !current)
       })
     },
-    onClose: () => {
-      void safely($, 'close', async () => {
-        await update($, hiddenFor, () => task.id)
-      })
-    },
   })
   if (!expanded) return compact
 
@@ -944,11 +890,6 @@ async function desktopRow(
     onCollapse: () => {
       void safely($, 'collapse', async () => {
         await update($, isExpanded, current => !current)
-      })
-    },
-    onClose: () => {
-      void safely($, 'close', async () => {
-        await update($, hiddenFor, () => task.id)
       })
     },
   })

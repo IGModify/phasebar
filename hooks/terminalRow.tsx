@@ -10,7 +10,7 @@ import { elapsedText, mainWorking, rowParts, rowTitle, shareWidth, stepCountText
 import { segmentsWidth, terminalBar } from './terminalBar'
 import type { BarColor, Segment } from './terminalBar'
 
-// Compact row of the terminal surface: mark · title · step segments · state · step · count · elapsed · ▸ · ✕.
+// Compact row of the terminal surface: mark · title · step segments · state · step · count · elapsed · ▸.
 // The bar's box is as wide as its cells (no padding), so the step text follows right behind it; the title keeps its room first.
 // Pure: it only builds elements from the table it is given (no `$`, no I/O). Sizes are cells.
 
@@ -30,7 +30,6 @@ export type TerminalRowOptions = {
   /** Pulse frame counter; given only while the task runs and the shimmer is on. Never changes the layout. */
   frame?: number
   onCollapse?: () => void
-  onClose?: () => void
 }
 
 export const MIN_BAR_CELLS = 10
@@ -59,7 +58,7 @@ export type TerminalLayout = {
 }
 
 /** The status word takes the state's theme colour; the others stay in the default colour. */
-const WORD_COLOR: Partial<Record<Task['status'], BarColor>> = { yourTurn: 'warning', awaitingInput: 'warning', stalled: 'warning', error: 'error', paused: 'inactive' }
+const WORD_COLOR: Partial<Record<Task['status'], BarColor>> = { yourTurn: 'warning', awaitingInput: 'warning', error: 'error', paused: 'inactive' }
 
 function noop(): void {
   // Wired up by the caller.
@@ -93,7 +92,6 @@ function markOf(task: Task, live = false): Mark {
     case 'paused':
       return { char: '●', dim: true }
     case 'awaitingInput':
-    case 'stalled':
       return { char: '●', color: 'warning' }
     default:
       return { char: '●', color: 'permission' }
@@ -110,7 +108,7 @@ function markOf(task: Task, live = false): Mark {
  * The agents suffix appears only when it still fits.
  */
 export function terminalLayout(task: Task, columns: number, title: string, agentsText = '', lang: Lang = 'en', texts: { fixed: string; step: string; elapsed?: string } = { fixed: '', step: '' }, barTask: (width: number) => Task = () => task): TerminalLayout {
-  const tail = displayWidth(worstElapsed(lang)) + 4 // elapsed, two one-cell buttons and the gaps between them
+  const tail = displayWidth(worstElapsed(lang)) + 2 // elapsed, one one-cell button and the gap before it
   // One line: mark, title, bar, status word, step, tail: five gaps. The step count takes its room from the step title, which is the part that shrinks.
   const used = (titleCells: number): number => 1 + titleCells + displayWidth(worstWord(lang)) + MIN_STEP_CELLS + tail + GAP * 5
   // The room for the title is always its cap, whatever the title says: the activity strip becomes the
@@ -123,7 +121,7 @@ export function terminalLayout(task: Task, columns: number, title: string, agent
   const barSpan = segmentsWidth(terminalBar(barTask(barWidth), { width: barWidth }))
   const count = stepCountText(task)
   // The shared shape above reserves the worst elapsed text; the text budget only needs the real one.
-  const tailCells = (count === '' ? 0 : displayWidth(count) + GAP) + (texts.elapsed === undefined ? tail : displayWidth(texts.elapsed) + 4)
+  const tailCells = (count === '' ? 0 : displayWidth(count) + GAP) + (texts.elapsed === undefined ? tail : displayWidth(texts.elapsed) + 2)
   const fixedCells = displayWidth(texts.fixed)
   const titleNat = displayWidth(title)
   const stepNat = displayWidth(texts.step)
@@ -152,7 +150,6 @@ export function terminalLayout(task: Task, columns: number, title: string, agent
 export function terminalRow(el: TerminalElements, task: Task, agents: AgentRow[], opts: TerminalRowOptions): RenderElement {
   const { Box, Text, Button } = el
   const onCollapse = opts.onCollapse ?? noop
-  const onClose = opts.onClose ?? noop
   const columns = opts.columns > 0 ? opts.columns : DEFAULT_COLUMNS
   const lang = opts.lang ?? 'en'
   const fullTitle = rowTitle(task, agents, lang, opts.activity)
@@ -221,7 +218,6 @@ export function terminalRow(el: TerminalElements, task: Task, agents: AgentRow[]
       {count === '' ? null : <Text key="count" dimColor>{count}</Text>}
       <Text dimColor>{elapsedText(task, opts.now, lang)}</Text>
       <Button key="collapse" label={opts.collapsed ? '▸' : '▾'} plain dimColor onPress={onCollapse} />
-      <Button key="close" label="✕" plain dimColor onPress={onClose} />
     </Box>
   )
 

@@ -33,7 +33,6 @@ export type RowOptions = {
   lang?: Lang
   /** Button handlers; no-ops until the UI is wired up. */
   onCollapse?: () => void
-  onClose?: () => void
 }
 
 /** What the status dot says to a screen reader. */
@@ -44,8 +43,6 @@ function dotAlt(task: Task, lang: Lang): string {
       return words.session
     case 'running':
       return words.markAlt.active
-    case 'stalled':
-      return words.stalled
     case 'awaitingInput':
       return words.awaitingInput
     case 'error':
@@ -63,7 +60,6 @@ function dotAlt(task: Task, lang: Lang): string {
 const STATE_COLOR: Partial<Record<Task['status'], 'warning' | 'error' | 'inactive'>> = {
   yourTurn: 'warning',
   awaitingInput: 'warning',
-  stalled: 'warning',
   error: 'error',
   paused: 'inactive',
 }
@@ -75,7 +71,6 @@ function noop(): void {
 export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts: RowOptions): RenderElement {
   const { Box, Text, Button, Svg } = el
   const onCollapse = opts.onCollapse ?? noop
-  const onClose = opts.onClose ?? noop
   const lang = opts.lang ?? 'en'
   const fullTitle = rowTitle(task, agents, lang, opts.activity)
   const live = stripLive(task, agents, opts.activity)
@@ -153,7 +148,6 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
         {elapsedText(task, opts.now, lang)}
       </Text>
       <Button key="collapse" label={opts.collapsed ? '▸' : '▾'} plain dimColor onPress={onCollapse} />
-      <Button key="close" label="✕" plain dimColor onPress={onClose} />
     </Box>
   )
 

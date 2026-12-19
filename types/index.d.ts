@@ -3,7 +3,6 @@ export type StepStatus = 'pending' | 'active' | 'done' | 'error'
 export type TaskStatus =
   | 'noPlan'
   | 'running'
-  | 'stalled'
   | 'awaitingInput'
   | 'yourTurn'
   | 'paused'
@@ -56,7 +55,8 @@ export type Task = {
   awaiting?: boolean
   /** Main turn ended. 'yourTurn' shows as status only while no agent runs (the flag is kept and settles on the last report); a new main turn clears it. */
   turnEnd?: 'yourTurn' | 'paused'
-  stalled?: boolean
+  /** Set only on the agents strip's drawing task (see stripBarTask): its pulse is the calm, slower one. Never stored. */
+  calm?: boolean
   /** Where the bar came from: the session task list or a plan-mode plan. Missing means 'plan' (data saved before the task list existed). */
   source?: 'taskList' | 'plan'
 }
@@ -100,7 +100,7 @@ declare module 'claude-code' {
       /** The main session's model as the last model request named it; '' = not seen yet. */
       mainModel: string
       /** Id of the row the person closed with the x ('activity' for the strip); null while nothing is closed. */
-      hiddenFor: string | null
+      isHidden: boolean
       isExpanded: boolean
       reportingOverride: boolean | null
       activity: string | null
