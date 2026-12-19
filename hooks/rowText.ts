@@ -78,6 +78,15 @@ function agentText(on: AgentRow[], agents: AgentRow[], lang: Lang): string {
   return only !== undefined && only.description !== '' ? only.description : runningAgentsText(agents, lang) || agentsPart(agents, lang)
 }
 
+/**
+ * What the collapsed row writes right of the bar: the short state word only ("Your turn", "Error", "Waiting for input",
+ * "Stopped"), without the " ·" that joined it to a step title. The step title, the agent text and the model are left to the
+ * expanded view and the tooltips, so the title keeps that width.
+ */
+export function stateLabel(parts: RowParts): RowParts {
+  return { fixed: parts.fixed.replace(/\s*·$/, ''), title: '', agents: '' }
+}
+
 export function rowParts(task: Task, agents: AgentRow[], activity: string | null, lang: Lang = 'en', agentsListed = false): RowParts {
   // A strip that already names the running agents does not repeat them as a suffix.
   const running = task.status === 'noPlan' && isAgentStrip(activity, agents, lang) ? '' : agentsPart(agents, lang)
@@ -130,7 +139,6 @@ export const GAP = 12
 const DOT = 14
 /** The toggle button (16) and the gap before it. */
 const BUTTONS = 28
-const MIN_STEP_TITLE = 80
 /** Least room the step text keeps when the title and the step text compete (px). */
 export const MIN_STEP_PX = 80
 /** Least room the title keeps when the step text takes the rest (px). */
@@ -190,10 +198,10 @@ export function rowLayout(task: Task, parts: RowParts, now: number, rowWidth: nu
   // The longest status word and elapsed text of the language: the shape rules reserve room for them in every state.
   const wordWidth = estimateWidth(worstWord(lang))
   const elapsedWidth = estimateWidth(worstElapsed(lang))
-  const used = (titleWidth: number): number => DOT + GAP_DOT + titleWidth + wordWidth + MIN_STEP_TITLE + elapsedWidth + BUTTONS + GAP * 4
+  const used = (titleWidth: number): number => DOT + GAP_DOT + titleWidth + wordWidth + elapsedWidth + BUTTONS + GAP * 3
   // The room for the title is always its cap, whatever the title says: the activity strip ("Oturum")
   // becomes the bar of a plan with another title, and the outer shape (bar maximum, one or two lines)
-  // must not change when it does. Children of the one-line row: dot, title, bar, status word, step, tail: five gaps. The step count ("2/4") takes its room from the step title, which is the part that shrinks.
+  // must not change when it does. Children of the one-line row: dot, title, bar, state word, tail: four gaps; the row writes no step text, so the title takes all the room the rest leaves.
   const room = rowWidth - used(TITLE_CAP)
   const wide = room >= MIN_BAR_WIDTH
   const barWidth = Math.max(MIN_BAR_WIDTH, Math.min(MAX_BAR_WIDTH, Math.round(rowWidth * BAR_SHARE), room))

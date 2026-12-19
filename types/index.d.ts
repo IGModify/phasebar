@@ -109,6 +109,10 @@ declare module 'claude-code' {
       taskList: { items: { id?: string; title: string; status: 'pending' | 'active' | 'done' }[]; title?: string } | null
       /** Terminal shimmer frame counter: written ~10 times a second, only while the terminal row shows a running task. */
       motionFrame: number
+      /** Usage meters: the last reading (context percent against the compaction window, plan windows with their reset times). */
+      usage: { context: number | null; limits: { kind: string; percent: number; resetsAt?: number }[] }
+      /** A compaction started from the Compact now button is running. */
+      compacting: boolean
     }
   }
 }

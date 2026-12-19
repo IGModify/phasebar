@@ -1,14 +1,14 @@
 import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { AgentRow, Task } from '../types'
-import { barSvg, statusDotSvg, STATUS_DOT_SIZE } from './barSvg'
+import { barSvg, statusDotSvg, ROW_INSET, STATUS_DOT_SIZE } from './barSvg'
 import type { BarTheme } from './barSvg'
 import { counterText } from './bridge'
 import { withAgentSegments } from './engine'
 import { stripBarTask } from './expandedData'
 import type { Lang } from './i18n'
 import { MESSAGES } from './i18n'
-import { cutToWidth, elapsedText, rowLabel, rowLayout, mainWorking, rowParts, rowTitle, stepCountText, stripLive } from './rowText'
+import { cutToWidth, elapsedText, rowLabel, rowLayout, mainWorking, rowParts, rowTitle, stateLabel, stepCountText, stripLive } from './rowText'
 
 // Compact row of the desktop surface: dot · title · step segments · label · step count · elapsed · buttons.
 // The bar's box is as wide as its segments draw, so the step text follows right behind it; title and step text are
@@ -68,21 +68,23 @@ function noop(): void {
   // Wired up in a later step.
 }
 
+/** Pixels a Box cell stands for on the desktop. */
+const PX_PER_CELL = 8
+
 export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts: RowOptions): RenderElement {
   const { Box, Text, Button, Svg } = el
   const onCollapse = opts.onCollapse ?? noop
   const lang = opts.lang ?? 'en'
   const fullTitle = rowTitle(task, agents, lang, opts.activity)
   const live = stripLive(task, agents, opts.activity)
-  const shown = rowParts(task, agents, opts.activity, lang, opts.expanded === true)
-  const parts = opts.expanded === true ? { ...shown, agents: '' } : shown
+  // Right of the bar only the short state word: the step and agent text are in the expanded view and the tooltips.
+  const parts = stateLabel(rowParts(task, agents, opts.activity, lang, opts.expanded === true))
   // The bar and the n/m count also draw the unbound agents of the task as segments.
   const drawn = withAgentSegments(task, agents)
   // The strip's bar: one segment per agent row of the expanded list (a plain task: the same as `drawn`).
   const barTask = task.status === 'noPlan' ? stripBarTask(task, agents, undefined, mainWorking(opts.activity, agents, lang)) : drawn
-  const layout = rowLayout(drawn, parts, opts.now, opts.rowWidth, fullTitle, lang, barTask)
+  const layout = rowLayout(drawn, parts, opts.now, opts.rowWidth - 2 * ROW_INSET * PX_PER_CELL, fullTitle, lang, barTask)
   const title = cutToWidth(fullTitle, layout.titleWidth)
-  const stepText = cutToWidth(parts.title, layout.stepWidth)
   const alt = rowLabel(task, agents, opts.activity, lang)
   const bar = barSvg(barTask, { width: layout.barWidth, theme: opts.theme, shimmer: opts.shimmer, now: opts.now, lang, live, ...(task.status === 'noPlan' ? {} : { title: counterText(drawn, lang) }) })
   const dot = statusDotSvg(task, { theme: opts.theme, now: opts.now, live })
@@ -114,28 +116,16 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
       <Svg isInteractive source={bar} alt={alt || counterText(drawn, lang)} width={layout.barBox} height={12} />
     </Box>
   )
-  // The status word may take the state's colour; the rest of the run is secondary. One run, one box, no gap inside.
+  // The state word takes the state's colour; nothing else is written here (no step or agent text).
   const wordColor = STATE_COLOR[task.status]
   const stepEl =
-    parts.fixed === '' && stepText === '' ? null : (
+    parts.fixed === '' ? null : (
       <Box key="step" flexShrink={4} minWidth={0}>
-        <Text weight="regular" dimColor wrap="truncate-end">
-          {parts.fixed === '' ? null : (
-            <Text key="word" weight="medium" dimColor={false} {...(wordColor === undefined ? {} : { color: wordColor })}>
-              {stepText === '' ? parts.fixed : `${parts.fixed} `}
-            </Text>
-          )}
-          {stepText}
+        <Text weight="medium" wrap="truncate-end" {...(wordColor === undefined ? { dimColor: true } : { color: wordColor })}>
+          {parts.fixed}
         </Text>
       </Box>
     )
-  const agentsEl = layout.showAgents ? (
-    <Box key="agents" flexShrink={0}>
-      <Text weight="regular" dimColor wrap="clip" maxLines={1}>
-        {parts.agents}
-      </Text>
-    </Box>
-  ) : null
   const count = stepCountText(drawn)
   const tail = (
     <Box key="tail" flexDirection="row" alignItems="center" gap="md" flexShrink={0}>
@@ -153,12 +143,11 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
 
   if (layout.wide) {
     return (
-      <Box key="progress-row" flexDirection="row" alignItems="center" gap="md">
+      <Box key="progress-row" flexDirection="row" alignItems="center" gap="md" paddingX={ROW_INSET}>
         <Box key="left" flexDirection="row" alignItems="center" gap="md" flexGrow={1} flexShrink={1} minWidth={0}>
           {dotTitleEl}
           {barEl}
           {stepEl}
-          {agentsEl}
         </Box>
         {tail}
       </Box>
@@ -166,7 +155,7 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
   }
 
   return (
-    <Box key="progress-row" flexDirection="column" gap="xs">
+    <Box key="progress-row" flexDirection="column" gap="xs" paddingX={ROW_INSET}>
       <Box flexDirection="row" alignItems="center" gap="md">
         <Box key="left" flexDirection="row" alignItems="center" gap="md" flexGrow={1} flexShrink={1} minWidth={0}>
           {dotTitleEl}
@@ -176,7 +165,6 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
       </Box>
       <Box flexDirection="row" alignItems="center" gap="md">
         {stepEl}
-        {agentsEl}
       </Box>
     </Box>
   )

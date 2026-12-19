@@ -59,6 +59,16 @@ export interface Messages {
     reportOn: string
     reportOff: string
   }
+  /** Usage meters: labels, reset countdown, the Compact now button. */
+  usage: {
+    context: string
+    spend: string
+    /** "resets in 3 h". */
+    resetsIn: (time: string) => string
+    minutes: (m: string) => string
+    days: (d: string, h: string) => string
+    compact: string
+  }
   /** Descriptions of the slash commands (the command picker). */
   describe: {
     phasebar: string
@@ -105,6 +115,13 @@ const EN: Messages = {
     cleared: 'Bar cleared.',
     reportOn: 'Reporting is on for this session (layer 2, about 1–3% tokens per task).',
     reportOff: 'Reporting is off for this session.',
+  },  usage: {
+    context: 'context',
+    spend: 'spend',
+    resetsIn: t => `resets in ${t}`,
+    minutes: m => `${m} min`,
+    days: (d, h) => `${d} d ${h} h`,
+    compact: 'Compact now',
   },
   describe: {
     phasebar: 'Hides or shows the progress bar.',
@@ -140,6 +157,13 @@ const TR: Messages = {
     cleared: 'Çubuk kaldırıldı.',
     reportOn: 'Raporlama bu oturum için açık (katman 2, iş başına ~%1–3 token).',
     reportOff: 'Raporlama bu oturum için kapalı.',
+  },  usage: {
+    context: 'bağlam',
+    spend: 'harcama',
+    resetsIn: t => `${t} sonra sıfırlanır`,
+    minutes: m => `${m} dk`,
+    days: (d, h) => `${d} g ${h} sa`,
+    compact: 'Şimdi sıkıştır',
   },
   describe: {
     phasebar: 'İlerleme çubuğunu gizler veya gösterir.',
@@ -175,6 +199,13 @@ const ES: Messages = {
     cleared: 'Barra eliminada.',
     reportOn: 'El informe está activado en esta sesión (capa 2, ~1–3 % de tokens por tarea).',
     reportOff: 'El informe está desactivado en esta sesión.',
+  },  usage: {
+    context: 'contexto',
+    spend: 'gasto',
+    resetsIn: t => `se restablece en ${t}`,
+    minutes: m => `${m} min`,
+    days: (d, h) => `${d} d ${h} h`,
+    compact: 'Compactar ahora',
   },
   describe: {
     phasebar: 'Oculta o muestra la barra de progreso.',
@@ -210,6 +241,13 @@ const ZH: Messages = {
     cleared: '进度条已清除。',
     reportOn: '本会话已开启汇报（第 2 层，每项任务约占 1–3% 的 token）。',
     reportOff: '本会话已关闭汇报。',
+  },  usage: {
+    context: '上下文',
+    spend: '花费',
+    resetsIn: t => `${t}后重置`,
+    minutes: m => `${m} 分钟`,
+    days: (d, h) => `${d} 天 ${h} 小时`,
+    compact: '立即压缩',
   },
   describe: {
     phasebar: '隐藏或显示进度条。',
@@ -245,6 +283,13 @@ const JA: Messages = {
     cleared: 'バーを削除しました。',
     reportOn: 'このセッションでは報告がオンです（レイヤー2、1タスクあたり約1〜3%のトークン）。',
     reportOff: 'このセッションでは報告がオフです。',
+  },  usage: {
+    context: 'コンテキスト',
+    spend: '支出',
+    resetsIn: t => `${t}後にリセット`,
+    minutes: m => `${m} 分`,
+    days: (d, h) => `${d} 日 ${h} 時間`,
+    compact: '今すぐ圧縮',
   },
   describe: {
     phasebar: '進捗バーを非表示または表示します。',
@@ -280,6 +325,13 @@ const DE: Messages = {
     cleared: 'Leiste entfernt.',
     reportOn: 'Berichte sind für diese Sitzung an (Ebene 2, etwa 1–3 % Tokens pro Aufgabe).',
     reportOff: 'Berichte sind für diese Sitzung aus.',
+  },  usage: {
+    context: 'Kontext',
+    spend: 'Ausgaben',
+    resetsIn: t => `Zurücksetzung in ${t}`,
+    minutes: m => `${m} Min.`,
+    days: (d, h) => `${d} T ${h} Std.`,
+    compact: 'Jetzt komprimieren',
   },
   describe: {
     phasebar: 'Blendet die Fortschrittsleiste aus oder ein.',
@@ -315,6 +367,13 @@ const RU: Messages = {
     cleared: 'Индикатор удалён.',
     reportOn: 'Отчёты включены для этой сессии (уровень 2, около 1–3 % токенов на задачу).',
     reportOff: 'Отчёты выключены для этой сессии.',
+  },  usage: {
+    context: 'контекст',
+    spend: 'расходы',
+    resetsIn: t => `сброс через ${t}`,
+    minutes: m => `${m} мин`,
+    days: (d, h) => `${d} д ${h} ч`,
+    compact: 'Сжать сейчас',
   },
   describe: {
     phasebar: 'Скрывает или показывает индикатор прогресса.',
@@ -350,6 +409,13 @@ const FR: Messages = {
     cleared: 'Barre supprimée.',
     reportOn: 'Le suivi est activé pour cette session (couche 2, environ 1 à 3 % de tokens par tâche).',
     reportOff: 'Le suivi est désactivé pour cette session.',
+  },  usage: {
+    context: 'contexte',
+    spend: 'dépenses',
+    resetsIn: t => `réinitialisation dans ${t}`,
+    minutes: m => `${m} min`,
+    days: (d, h) => `${d} j ${h} h`,
+    compact: 'Compacter maintenant',
   },
   describe: {
     phasebar: 'Masque ou affiche la barre de progression.',
@@ -385,6 +451,13 @@ const PT: Messages = {
     cleared: 'Barra removida.',
     reportOn: 'O relatório está ativado nesta sessão (camada 2, cerca de 1–3% de tokens por tarefa).',
     reportOff: 'O relatório está desativado nesta sessão.',
+  },  usage: {
+    context: 'contexto',
+    spend: 'gasto',
+    resetsIn: t => `reinicia em ${t}`,
+    minutes: m => `${m} min`,
+    days: (d, h) => `${d} d ${h} h`,
+    compact: 'Compactar agora',
   },
   describe: {
     phasebar: 'Oculta ou mostra a barra de progresso.',
@@ -420,6 +493,13 @@ const KO: Messages = {
     cleared: '막대를 제거했습니다.',
     reportOn: '이 세션에서 보고가 켜져 있습니다(2계층, 작업당 토큰 약 1–3%).',
     reportOff: '이 세션에서 보고가 꺼져 있습니다.',
+  },  usage: {
+    context: '컨텍스트',
+    spend: '지출',
+    resetsIn: t => `${t} 후 초기화`,
+    minutes: m => `${m}분`,
+    days: (d, h) => `${d}일 ${h}시간`,
+    compact: '지금 압축',
   },
   describe: {
     phasebar: '진행 막대를 숨기거나 표시합니다.',

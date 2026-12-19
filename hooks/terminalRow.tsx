@@ -6,7 +6,7 @@ import { stripBarTask } from './expandedData'
 import { clean } from './format'
 import { displayWidth, worstElapsed, worstWord } from './i18n'
 import type { Lang } from './i18n'
-import { elapsedText, mainWorking, rowParts, rowTitle, shareWidth, stepCountText, stripLive } from './rowText'
+import { elapsedText, mainWorking, rowParts, rowTitle, shareWidth, stateLabel, stepCountText, stripLive } from './rowText'
 import { segmentsWidth, terminalBar } from './terminalBar'
 import type { BarColor, Segment } from './terminalBar'
 
@@ -109,8 +109,8 @@ function markOf(task: Task, live = false): Mark {
  */
 export function terminalLayout(task: Task, columns: number, title: string, agentsText = '', lang: Lang = 'en', texts: { fixed: string; step: string; elapsed?: string } = { fixed: '', step: '' }, barTask: (width: number) => Task = () => task): TerminalLayout {
   const tail = displayWidth(worstElapsed(lang)) + 2 // elapsed, one one-cell button and the gap before it
-  // One line: mark, title, bar, status word, step, tail: five gaps. The step count takes its room from the step title, which is the part that shrinks.
-  const used = (titleCells: number): number => 1 + titleCells + displayWidth(worstWord(lang)) + MIN_STEP_CELLS + tail + GAP * 5
+  // One line: mark, title, bar, state word, tail: four gaps. No step text is written, so the title takes what the rest leaves.
+  const used = (titleCells: number): number => 1 + titleCells + displayWidth(worstWord(lang)) + tail + GAP * 4
   // The room for the title is always its cap, whatever the title says: the activity strip becomes the
   // bar of a plan with another title, and the outer box (bar width, one or two lines) must not change.
   const room = columns - used(TITLE_CELLS)
@@ -154,15 +154,14 @@ export function terminalRow(el: TerminalElements, task: Task, agents: AgentRow[]
   const lang = opts.lang ?? 'en'
   const fullTitle = rowTitle(task, agents, lang, opts.activity)
   const live = stripLive(task, agents, opts.activity)
-  const shown = rowParts(task, agents, opts.activity, lang, opts.expanded === true)
-  const parts = opts.expanded === true ? { ...shown, agents: '' } : shown
+  // Right of the bar only the short state word: the step and agent text are in the expanded view.
+  const parts = stateLabel(rowParts(task, agents, opts.activity, lang, opts.expanded === true))
   // The bar and the n/m count also draw the unbound agents of the task as segments.
   const drawn = withAgentSegments(task, agents)
   // The strip's bar: one segment per agent row of the expanded list (a plain task: the same as `drawn`).
   const barTask = (width: number): Task => stripBarTask(task, agents, width, mainWorking(opts.activity, agents, lang))
   const layout = terminalLayout(drawn, columns, fullTitle, parts.agents, lang, { fixed: parts.fixed, step: parts.title, elapsed: elapsedText(task, opts.now, lang) }, barTask)
   const title = cut(fullTitle, layout.titleCells)
-  const stepText = cut(parts.title, layout.stepCells)
   const segments: Segment[] = terminalBar(task.status === 'noPlan' ? barTask(layout.barWidth) : drawn, { width: layout.barWidth, ...(live ? { live } : {}), ...(opts.frame === undefined ? {} : { frame: opts.frame }) })
   const mark = markOf(task, live)
 
@@ -200,18 +199,7 @@ export function terminalRow(el: TerminalElements, task: Task, agents: AgentRow[]
         </Text>
       </Box>
     )
-  // Title bold (primary), step text plain (secondary), count and time dim (tertiary).
-  const stepEl =
-    parts.title === '' ? null : (
-      <Box key="step" flexShrink={0}>
-        <Text wrap="truncate-end">{stepText}</Text>
-      </Box>
-    )
-  const agentsEl = layout.showAgents ? (
-    <Box key="agents" flexShrink={0}>
-      <Text>{parts.agents}</Text>
-    </Box>
-  ) : null
+  // Title bold (primary), count and time dim (tertiary); no step or agent text.
   const count = stepCountText(drawn)
   const tail = (
     <Box key="tail" flexDirection="row" gap={GAP} flexShrink={0}>
@@ -229,8 +217,6 @@ export function terminalRow(el: TerminalElements, task: Task, agents: AgentRow[]
           {titleEl}
           {barEl}
           {fixedEl}
-          {stepEl}
-          {agentsEl}
         </Box>
         {tail}
       </Box>
@@ -248,8 +234,6 @@ export function terminalRow(el: TerminalElements, task: Task, agents: AgentRow[]
       </Box>
       <Box flexDirection="row" gap={GAP} paddingLeft={INDENT}>
         {fixedEl}
-        {stepEl}
-        {agentsEl}
       </Box>
     </Box>
   )

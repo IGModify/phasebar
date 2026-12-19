@@ -29,6 +29,10 @@ export type BarOptions = {
 }
 
 export const BAR_HEIGHT = 12
+/** Cells of inset on each side of every desktop row of the band (8 px a cell: 16 px). */
+export const ROW_INSET = 2
+/** One level of the expanded outline, in cells: the status mark (12 px) and its `sm` gap (4 px) come to 16 px, so a child's mark sits under its parent's title. The terminal's mark and gap are 2 cells too. */
+export const ROW_INDENT = 2
 /** Gap between steps of one phase. */
 export const SEGMENT_GAP = 2
 /** Gap between phases. */
@@ -38,7 +42,7 @@ export const SEGMENT_WIDTH = 14
 export const MIN_SEGMENT_WIDTH = 4
 /** Shortest span of the segments incl. gaps: a short plan stretches to this (capped by the box width). */
 export const MIN_BAR_PX = 120
-const SEGMENT_RADIUS = 1
+export const SEGMENT_RADIUS = 1
 const PULSE_SECONDS = 1.4
 const PULSE_CALM_SECONDS = 2.4
 
@@ -55,6 +59,10 @@ export type Palette = {
   red: string
   green: string
   gray: string
+  /** Usage meters: the context's 70-99 % tone, clearly darker than `amber`. */
+  darkOrange: string
+  /** Usage meters: a rate-limit window at 100 %. */
+  maroon: string
 }
 
 export const PALETTES: Record<'light' | 'dark', Palette> = {
@@ -68,6 +76,8 @@ export const PALETTES: Record<'light' | 'dark', Palette> = {
     red: '#D92D20',
     green: '#1F9D55',
     gray: '#9AA0A8',
+    darkOrange: '#B04A00',
+    maroon: '#8E1B1B',
   },
   dark: {
     track: '#3A3D44',
@@ -79,6 +89,8 @@ export const PALETTES: Record<'light' | 'dark', Palette> = {
     red: '#FF6B5E',
     green: '#3DD68C',
     gray: '#7B808A',
+    darkOrange: '#E8751A',
+    maroon: '#C2273D',
   },
 }
 
@@ -156,8 +168,8 @@ export function segmentTones(task: Task): Map<string, SegmentTone> {
 
 const TONE_CLASS: Record<SegmentTone, string> = { done: 'sd', pending: 'sp', active: 'sa', waiting: 'sw', error: 'se', finished: 'sg' }
 
-function vars(palette: Palette): string {
-  return `--tr:${palette.track};--se:${palette.secondary};--pe:${palette.pending};--ac:${palette.accent};--on:${palette.on};--am:${palette.amber};--rd:${palette.red};--gn:${palette.green};--gy:${palette.gray}`
+export function vars(palette: Palette): string {
+  return `--tr:${palette.track};--se:${palette.secondary};--pe:${palette.pending};--ac:${palette.accent};--on:${palette.on};--am:${palette.amber};--rd:${palette.red};--gn:${palette.green};--gy:${palette.gray};--do:${palette.darkOrange};--mr:${palette.maroon}`
 }
 
 function stepTitle(step: Step, now: number, lang: Lang): string {
@@ -274,6 +286,9 @@ export function barSvg(task: Task, opts: BarOptions): string {
 }
 
 export const STATUS_DOT_SIZE = 12
+
+/** Where the status dot's circle starts inside its 12 px box (radius 4.5), in whole pixels: the left edge the row content shows. */
+export const STATUS_DOT_INSET = Math.round(STATUS_DOT_SIZE / 2 - 4.5)
 
 /** The status dot, drawn from the same palette as the bar: check when done, red when failed, amber when waiting. Still: no motion. */
 export function statusDotSvg(task: Task, opts: { theme: BarTheme; idPrefix?: string; now?: number; live?: boolean }): string {

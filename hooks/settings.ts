@@ -16,6 +16,8 @@ export type Settings = {
   hideTaskCard: boolean
   /** Milliseconds a finished bar stays; 0 keeps it until the next message. */
   doneMs: number
+  /** Usage meters (context, 5h, 7d) in the row above the progress bar; also hides the skins mod's usage row. */
+  usageMeters: boolean
 }
 
 export const DEFAULT_DONE_SECONDS = 60
@@ -35,6 +37,7 @@ export function readSettings(options: Readonly<Record<string, unknown>>): Settin
     shimmer: options['shimmer'] !== false,
     showAgents: options['showAgents'] !== false,
     hideTaskCard: options['hideTaskCard'] !== false,
+    usageMeters: options['usageMeters'] !== false,
     doneMs: whole(options['doneSeconds'], DEFAULT_DONE_SECONDS, 0, MAX_SECONDS) * 1000,
   }
 }

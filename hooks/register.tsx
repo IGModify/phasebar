@@ -18,6 +18,9 @@ import { commandList, effectiveReporting, readSettings } from './settings'
 import type { Settings } from './settings'
 import type { Lang } from './i18n'
 import { terminalRow } from './terminalRow'
+import { EMPTY_USAGE, metersOf, sameUsage, snapOf } from './usage'
+import type { UsageSnap } from './usage'
+import { desktopUsage, terminalUsage } from './usageRow'
 
 const taskRef = { plugin: 'phasebar', key: 'task' } as const
 const task = atom(taskRef, null as Task | null)
@@ -49,6 +52,10 @@ const reportingOverride = atom(
 )
 const activityRef = { plugin: 'phasebar', key: 'activity' } as const
 const activity = atom(activityRef, null as string | null)
+/** The last usage reading (context fill, plan windows); written by the measure hook, read by the render. */
+const usageAtom = atom({ plugin: 'phasebar', key: 'usage' } as const, EMPTY_USAGE as UsageSnap)
+/** A compaction started from the Compact now button is running: the button stays away until it ends. */
+const compactingAtom = atom({ plugin: 'phasebar', key: 'compacting' } as const, false)
 /** Read only by the terminal render path; the frame timer is its only writer. */
 const motionFrame = atom({ plugin: 'phasebar', key: 'motionFrame' } as const, 0)
 
@@ -531,6 +538,7 @@ export const register: Register = (on, options) => {
       }
     })
     await safely($, 'reporting tool', () => syncReportTool($))
+    if (settings.usageMeters) await safely($, 'usage', () => refreshUsage($))
     await safely($, 'session.start', () =>
       enqueue(async () => {
         // Reload from the atoms: a real start or resume must not trust a cache from before.
@@ -756,6 +764,39 @@ export const register: Register = (on, options) => {
     }
   })
 
+  // Usage meters: a reading at the start and after every measurement (a turn's end, a plan window moving a point) and
+  // after a compaction. Each hook passes what `next` gave on unchanged; a failed reading is reported and the meters keep
+  // their last figures. Not registered with the option off.
+  if (settings.usageMeters) {
+    on('session.measure', async ($, e, next) => {
+      const ran = await next(e)
+      await safely($, 'usage', () => refreshUsage($))
+
+      return ran
+    })
+    on('session.compact', async ($, e, next) => {
+      const ran = await next(e)
+      await safely($, 'usage', () => refreshUsage($))
+
+      return ran
+    })
+    // The skins mod draws its own usage band as its AbovePrompt row; with the meters on that row is left out of the stack.
+    on('ui.render', { component: 'AbovePromptList', plugin: '*' }, async ($, e, next) => {
+      try {
+        const rows = e.props.rows
+        const hide = rows.some(row => row.plugin === 'phasebar') && metersOf(await read($, usageAtom), 0, settings.lang).length > 0
+        if (hide) {
+          const kept = rows.filter(row => !isSkinsRow(row.plugin))
+          if (kept.length !== rows.length) return next({ ...e, props: { ...e.props, rows: kept } })
+        }
+      } catch (error) {
+        await report($, 'band list', error)
+      }
+
+      return next(e)
+    })
+  }
+
   // Desktop and terminal: the compact row. Every other surface: the temporary one-line summary.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     let row: RenderElement | null = null
@@ -791,8 +832,79 @@ export const register: Register = (on, options) => {
       }
     }
 
-    return row ?? next(e)
+    const meters = await usageElement($, e)
+    if (meters === null) return row ?? next(e)
+    if (row === null) return meters
+    const { Box } = $.ui.resolve(e)
+
+    // One row per plugin: the meters are its first child, directly above the progress row.
+    return (
+      <Box key="phasebar-row" flexDirection="column" gap={e.surface === 'desktop' ? 'xs' : 0}>
+        {meters}
+        {row}
+      </Box>
+    )
   })
+}
+
+/** The skins mod's plugin name as a band row carries it (with or without a marketplace suffix). */
+function isSkinsRow(plugin: string): boolean {
+  return plugin === 'skins' || plugin.startsWith('skins@')
+}
+
+/** Reads the engine's usage figures into the atom; an unchanged reading writes nothing, so nothing redraws. */
+async function refreshUsage($: EngineInterface): Promise<void> {
+  // A summary breakdown is counted locally; it is asked for only for the compaction window it names.
+  const usage = await $.session.usage({ breakdown: 'summary' })
+  const snap = snapOf(usage.context, usage.context.breakdown?.rawMaxTokens, usage.rateLimits)
+  if (sameUsage(await read($, usageAtom), snap)) return
+  await update($, usageAtom, () => snap)
+}
+
+/** Compact now: the same compaction /compact makes, between turns. A skip or a failure is told; the button comes back. */
+async function runCompact($: EngineInterface): Promise<void> {
+  try {
+    const result = await $.session.compact()
+    if (result.skip !== undefined) $.ui.toast(`phasebar: ${result.skip}`.slice(0, 160))
+  } catch (error) {
+    await report($, 'compact', error)
+  } finally {
+    await safely($, 'usage', async () => {
+      await update($, compactingAtom, () => false)
+      await refreshUsage($)
+    })
+  }
+}
+
+/** The usage row for the desktop and the terminal, or null (option off, no reading, other surface, a failure). */
+async function usageElement($: EngineInterface, e: RenderInput<'AbovePrompt'>): Promise<RenderElement | null> {
+  if (!settings.usageMeters) return null
+  try {
+    if (e.surface !== 'desktop' && e.surface !== 'terminal') return null
+    const snap = await read($, usageAtom)
+    const meters = metersOf(snap, await $.clock.now(), settings.lang)
+    if (meters.length === 0) return null
+    const canCompact = !e.props.isWorking && !(await read($, compactingAtom))
+    const onCompact = (): void => {
+      void safely($, 'compact', async () => {
+        await update($, compactingAtom, () => true)
+        // Work a press starts ends with the press; a timer starts the compaction in a dispatch of its own.
+        $.clock.after(1, () => runCompact($))
+      })
+    }
+    const opts = { lang: settings.lang, snap, meters, canCompact, onCompact }
+    if (e.surface === 'desktop') return desktopUsage($.ui.resolve(e), opts)
+
+    return terminalUsage($.ui.resolve(e), opts)
+  } catch (error) {
+    const now = await $.clock.now()
+    if (now - lastRenderErrorAt >= RENDER_ERROR_GAP_MS) {
+      lastRenderErrorAt = now
+      await report($, 'usage render', error)
+    }
+
+    return null
+  }
 }
 
 /** Without a plan the row shows the activity strip, but only while there is an activity to show. */
@@ -896,13 +1008,12 @@ async function desktopRow(
 
   if (!expanded) return compact
 
-  // BoxProps has a full border only (no single side), so the divider is a dim outline round the detail.
+  // The list is flush with the row (no card border or padding): its status marks and titles start where the row's dot
+  // and title start (same 12 px mark, same gap), so one column of dots and one column of titles runs down the block.
   return (
-    <Box key="progress-block" flexDirection="column" gap="xs">
+    <Box key="progress-block" flexDirection="column" gap="sm">
       {compact}
-      <Box key="divider" flexDirection="column" borderStyle="single" borderDimColor paddingLeft={1} paddingRight={1}>
-        {expandedView(el, task, core.agents, { now, theme: 'auto', lang: settings.lang })}
-      </Box>
+      {expandedView(el, task, core.agents, { now, theme: 'auto', lang: settings.lang })}
     </Box>
   )
 }

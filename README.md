@@ -11,7 +11,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-2F6FEB?style=flat-square)](LICENSE)
 [![Claude Code mod](https://img.shields.io/badge/Claude%20Code-mod-555?style=flat-square)](#install)
-[![Version 0.4.2](https://img.shields.io/badge/version-0.4.2-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
+[![Version 0.5.0](https://img.shields.io/badge/version-0.5.0-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
 
 </div>
 
@@ -25,6 +25,7 @@ Claude Code's built-in task card is a static list inside the transcript, and it 
 - **Subagents on steps.** A subagent works on a step when its description equals the step title, or when it starts while one task-list step is active. A subagent resumed by a follow-up message picks its step up again. Any other subagent adds its own segment after the steps, and the `done/total` count includes it.
 - **Background tasks.** A shell command that runs in the background (`run_in_background`, or moved there with Ctrl+B) and a Monitor are tracked like subagents: one row in the expanded list (the task's description, else its command; the detail says `shell` or `monitor`) and one segment in the bar, blue while it runs, green when it finishes, red when it fails, faint when it is stopped. They bind to a step by the same rules as subagents, except that a plan step is never claimed by order.
 - **Models and time.** Shows the main session's model and each agent's model, and elapsed time.
+- **Usage meters.** One thin row above the bar shows how full the context is and how much of the 5 hour and 7 day plan limits is used, as flat 3 px tracks with `NN% label` (see [Usage meters](#usage-meters)).
 - **Honest states.** Running, your turn, waiting for input, error, stopped, done.
 - **Activity strip.** With no task list or plan, a thin strip shows what agents and the main session are doing.
 - **Built-in task card hidden.** The `hideTaskCard` option (on by default) hides Claude Code's own task-list card in the transcript, because the bar replaces it.
@@ -41,10 +42,10 @@ The UI ships in 10 languages (see [Languages](#languages)).
 
 | State | Label shown | Meaning |
 | --- | --- | --- |
-| Running | the active step title | An agent or the main session is working on a step. While a subagent runs, the text names it instead of the next list item (one agent: its description; several: `2 agents · <tool>`); a step-bound agent keeps the step title. |
-| Your turn | `Your turn · <next step>` | The main turn ended, no subagent is running, and the next open step is yours to start. |
+| Running | none | An agent or the main session is working. The row writes no step or agent text: the title, the bar, the `n/m` count and the time are enough, and the step, agent, model and tool are in the expanded view and the bar's tooltips. |
+| Your turn | `Your turn` | The main turn ended, no subagent is running, and the next open step is yours to start. |
 | Waiting for input | `Waiting for input` | Claude is waiting for your answer or a permission. |
-| Error | `Error · <step>` | A step's agent failed. |
+| Error | `Error` | A step's agent failed. |
 | Stopped | `Stopped` | The run was interrupted; every segment turns faint gray. |
 | Done | none | Every segment green and a check; the text and the count are left out on purpose. A task is not done while a subagent runs; it finishes when the last one reports, and reopens if a new subagent starts in the same turn. A background task (a dev server, a watch) never holds the bar open: it keeps its row and segment but does not count as a running subagent. Once a new message or new work (a tool call) begins, the finished bar leaves and the live strip shows the work. |
 | No plan | the current activity | A thin activity strip while work runs and there is no task list or plan. It shows only the current work: running agents and agents that finished in the current turn (agents of earlier turns are dropped at the next turn start; a resumed one comes back running). The bar has one segment per such agent or background task (same order, done green as in a task bar, running blue with a calm pulse, failed red, stopped faint), then one live blue segment while the main session itself is working; main-session activity without agents is one blue line. The dot is blue while work runs and gray when nothing does. The time is the earliest running agent's own; with the main session alone it counts from the start of the current turn. The title names the working agent (one agent: its description; several: `2 agents` or `2 background tasks`; main session alone: its current activity such as `Bash sed`; `Session` only as the idle label), the text after the bar is the detail, never a repeat of the title (for example `sonnet · Edit a.ts` or `Read b.ts`). With `showAgents` off it shows only the count. |
@@ -62,6 +63,17 @@ Press the chevron on the row to open the phase list. Only the active phase lists
 - `↻N` marks a step that has run N attempts.
 - A blue `+` marks a step a plan revision added; a step it dropped is faded and labelled.
 - Helper agents and background tasks that are not bound to a step are listed under the phases, one row each (a task's detail is `shell` or `monitor`, not a model and tool).
+
+## Usage meters
+
+A row directly above the progress bar draws up to three meters side by side: `context`, `5h` and `7d`. Each one is a flat 3 px track (the same height, radius and track colour as the bar's segments, 72 px wide) filled to the percent, followed by `NN% label`; the plan windows add the time left to their reset in muted text. The terminal draws `━` cells in your theme's colours. A meter shows only when the host reports it (the plan windows only on a subscription).
+
+| Meter | Blue | Orange | Dark orange | Red | Maroon |
+| --- | --- | --- | --- | --- | --- |
+| `5h`, `7d` | below 70 | 70 to 89 | | 90 to 99 | 100 |
+| `context` | below 40 | 40 to 69 | 70 to 99 | 100 | |
+
+A meter outside its blue range also colours its `NN% label` text like its track (the reset time stays muted). From 70 % context a `Compact now` button sits at the end of the same row, a bordered button on the desktop and `[ Compact now ]` in the terminal (shown between turns; it runs the same compaction as `/compact`). The texts are in all 10 languages. When the meters are on, phasebar leaves the skins mod's own usage row out of the prompt band so the same figures do not show twice; nothing else of skins is touched, and with the `usageMeters` option off phasebar draws nothing and hides nothing.
 
 ## Motion
 
@@ -121,6 +133,7 @@ In the desktop app, where `/plugin` does not run: click + next to the prompt box
 | `reporting` | off | Layer 2: lets the model report its own plan and steps through the `progress` tool. |
 | `shimmer` | on | Calm opacity pulse on the active segment. Stays off under reduced motion. |
 | `showAgents` | on | Shows subagent rows, agent info on step rows, and the agent count. |
+| `usageMeters` | on | Usage meters (context, 5h, 7d) in a row above the progress bar, with the context warning and `Compact now`. Also hides the skins mod's usage row. Off draws nothing and hides nothing. |
 | `hideTaskCard` | on | Hides the host's own task-list rows in the transcript (`update_plan`, `TodoWrite`, `TaskCreate`, `TaskUpdate`), since the bar shows the same progress. Errored calls and the expanded view (ctrl+o) still show them. |
 | `doneSeconds` | 60 | Seconds a finished bar stays visible (0 to 86400). 0 keeps it until the next message. |
 

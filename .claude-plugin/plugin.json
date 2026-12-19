@@ -1,6 +1,6 @@
 {
   "name": "phasebar",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Phased progress bar above the prompt for task lists, plans and subagents.",
   "author": {
     "name": "IGModify"
@@ -51,6 +51,12 @@
       "type": "boolean",
       "title": "Hide the task-list card",
       "description": "Hides the host's own task-list rows in the transcript (the progress bar already shows them). Errored calls and the expanded view (ctrl+o) still show them.",
+      "default": true
+    },
+    "usageMeters": {
+      "type": "boolean",
+      "title": "Usage meters",
+      "description": "Shows the context fill and the 5h and 7d plan limits as thin bars in a row above the progress bar. When on, the skins mod's usage row is hidden. Off draws nothing and hides nothing.",
       "default": true
     },
     "doneSeconds": {

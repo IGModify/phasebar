@@ -6,6 +6,7 @@ import { MESSAGES } from './i18n'
 import type { Lang } from './i18n'
 import { agentRows, expandedList } from './expandedData'
 import type { AgentLine, ExpandedList, MarkKind, PhaseLine, StepLine } from './expandedData'
+import { ROW_INDENT, ROW_INSET } from './barSvg'
 import { MARK_SIZE, markSvg, plusSvg } from './markSvg'
 import type { BarColor } from './terminalBar'
 
@@ -31,7 +32,13 @@ export type TerminalExpandedOptions = {
   lang?: Lang
 }
 
-const INDENT = 2
+const INDENT = ROW_INDENT
+
+/**
+ * The outline's depth of the unbound agent rows: one level under the last level of steps (the header is level 0, its steps
+ * level 1, a phase's steps level 2), so each level's mark sits under the title of the level above it.
+ */
+const agentLevel = (list: ExpandedList): number => (list.phases.length > 0 ? 3 : list.steps.length > 0 ? 2 : 1)
 
 /** Ids of the steps listed in the open phase: agents bound to them are drawn on their step row. */
 function listedStepIds(list: ExpandedList): Set<string> {
@@ -61,7 +68,7 @@ export function expandedView(el: ExpandedDesktopElements, task: Task, agents: Ag
   const grow = (key: string): RenderElement => <Box key={key} flexGrow={1} />
 
   const phaseRow = (phase: PhaseLine, i: number): RenderElement => (
-    <Box key={`phase-${i}`} flexDirection="column" gap="xs">
+    <Box key={`phase-${i}`} flexDirection="column" gap="xs" paddingLeft={INDENT}>
       <Box key="line" flexDirection="row" alignItems="center" gap="sm">
         {markEl('mark', phase.mark, false, `pp${i}`)}
         <Box key="title" flexGrow={1} flexShrink={1} minWidth={0}>
@@ -108,13 +115,13 @@ export function expandedView(el: ExpandedDesktopElements, task: Task, agents: Ag
   )
 
   return (
-    <Box key="progress-expanded" flexDirection="column" gap="sm">
+    <Box key="progress-expanded" flexDirection="column" gap="sm" paddingX={ROW_INSET}>
       <Box key="phases" flexDirection="column" gap="xs">
-        {shown.steps.map((step, j) => stepRow(step, `0-${j}`, 0))}
+        {shown.steps.map((step, j) => stepRow(step, `0-${j}`))}
         {shown.phases.map(phaseRow)}
       </Box>
       {list.rows.length === 0 ? null : (
-        <Box key="agents" flexDirection="column" gap="xs">
+        <Box key="agents" flexDirection="column" gap="xs" paddingLeft={agentLevel(shown) * INDENT}>
           {list.rows.map(agentRow)}
           {list.more === '' ? null : (
             <Box key="more" flexShrink={0} paddingLeft={INDENT}>
@@ -183,7 +190,7 @@ export function terminalExpandedView(el: ExpandedTerminalElements, task: Task, a
     </Box>
   )
   const phaseRow = (phase: PhaseLine, i: number): RenderElement => (
-    <Box key={`phase-${i}`} flexDirection="column">
+    <Box key={`phase-${i}`} flexDirection="column" paddingLeft={INDENT}>
       <Box key="line" flexDirection="row" gap={1}>
         {markEl(phase.mark, false)}
         <Box key="title" flexGrow={1} flexShrink={1} minWidth={0}>
@@ -211,17 +218,21 @@ export function terminalExpandedView(el: ExpandedTerminalElements, task: Task, a
 
   return (
     <Box key="progress-expanded" flexDirection="column">
-      {shown.steps.map((step, j) => stepRow(step, `0-${j}`, 0))}
+      {shown.steps.map((step, j) => stepRow(step, `0-${j}`))}
       {shown.phases.map(phaseRow)}
       {list.rows.length === 0 ? null : (
         <Box key="agents-gap" flexShrink={0}>
           <Text> </Text>
         </Box>
       )}
-      {list.rows.map(agentRow)}
-      {list.more === '' ? null : (
-        <Box key="more" flexShrink={0} paddingLeft={INDENT}>
-          <Text dimColor>{list.more}</Text>
+      {list.rows.length === 0 && list.more === '' ? null : (
+        <Box key="agents" flexDirection="column" paddingLeft={agentLevel(shown) * INDENT}>
+          {list.rows.map(agentRow)}
+          {list.more === '' ? null : (
+            <Box key="more" flexShrink={0} paddingLeft={INDENT}>
+              <Text dimColor>{list.more}</Text>
+            </Box>
+          )}
         </Box>
       )}
     </Box>
