@@ -156,7 +156,7 @@ const TR: Messages = {
   steps: n => `${n} adım`,
   agents: n => `${n} ajan`,
   background: n => `${n} arka plan görevi`,
-  taskKinds: { shell: 'kabuk', monitor: 'izleyici' },
+  taskKinds: { shell: 'komut', monitor: 'bekleme' },
   earlierAgents: n => `+${n} önceki ajan`,
   counter: (p, c, d, t) => `Aşama ${p}/${c} · ${d}/${t} adım bitti`,
   reply: {

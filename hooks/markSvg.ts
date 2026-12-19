@@ -44,7 +44,7 @@ function shape(kind: MarkKind): string {
     case 'error':
       return `<circle class="rd" cx="${c}" cy="${c}" r="${c}"/><rect class="ex" x="5.3" y="2.8" width="1.4" height="4.2" rx=".7"/><circle class="ex" cx="${c}" cy="8.7" r=".85"/>`
     case 'stopped':
-      return `<circle class="gy" opacity=".6" cx="${c}" cy="${c}" r="4.5"/>`
+      return `<rect class="gy" x="3" y="3" width="6" height="6" rx="1.2"/>`
     default:
       return `<circle class="rg" cx="${c}" cy="${c}" r="4"/>`
   }

@@ -143,7 +143,7 @@ const TERM_MARKS: Record<MarkKind, TermMark> = {
   active: { char: '●', color: 'permission' },
   pending: { char: '○', color: 'inactive' },
   error: { char: '!', color: 'error' },
-  stopped: { char: '●', color: 'inactive' },
+  stopped: { char: '■', color: 'inactive' },
 }
 
 export function terminalExpandedView(el: ExpandedTerminalElements, task: Task, agents: AgentRow[], opts: TerminalExpandedOptions): RenderElement {
