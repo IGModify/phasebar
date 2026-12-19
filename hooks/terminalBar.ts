@@ -3,7 +3,7 @@ import { segmentTones } from './barSvg'
 import type { SegmentTone } from './barSvg'
 
 // Pure drawing of the step bar for the terminal: styled runs of one '━' per step (a space between phases),
-// colours as theme keys (never hex), so the bar follows the person's theme. Done steps are dim default text,
+// colours as theme keys (never hex), so the bar follows the person's theme. Done steps are green (the done check's success key),
 // pending ones a faint gray, the active one the accent, waiting amber, failed red, a finished task all green.
 
 /** The theme keys the bar uses. All are `ThemeKey`s of claude-code. */
@@ -51,7 +51,7 @@ export function allocateCells(counts: number[], room: number): number[] {
 
 
 const TONE_STYLE: Record<SegmentTone, Pick<Cell, 'color' | 'dim'>> = {
-  done: { dim: true },
+  done: { color: 'success' },
   pending: { color: 'inactive', dim: true },
   active: { color: 'permission' },
   waiting: { color: 'warning' },

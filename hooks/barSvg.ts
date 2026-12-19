@@ -46,7 +46,7 @@ export type Palette = {
   /** Pending steps: the faint hairline. */
   track: string
   pending: string
-  /** Done steps: secondary text gray. */
+  /** Secondary text gray (the idle strip). */
   secondary: string
   accent: string
   /** Marks drawn on top of a filled shape (the check). */
@@ -124,7 +124,7 @@ export function layoutBar(task: Task, maxWidth: number): BarLayout {
   return { segments, segmentWidth, width: x }
 }
 
-/** The tone of each step of a task, by step id. Stopped: done steps secondary, the rest faint; finished: all green. */
+/** The tone of each step of a task, by step id. Done steps are green (as the done check); stopped: all faint; finished: all green. */
 export function segmentTones(task: Task): Map<string, SegmentTone> {
   const tones = new Map<string, SegmentTone>()
   const steps = task.phases.flatMap(phase => phase.steps)
@@ -143,7 +143,7 @@ export function segmentTones(task: Task): Map<string, SegmentTone> {
   for (const step of steps) {
     let tone: SegmentTone
     if (task.status === 'done') tone = 'finished'
-    else if (task.status === 'paused') tone = step.status === 'done' ? 'done' : 'pending'
+    else if (task.status === 'paused') tone = 'pending'
     else if (step.status === 'error') tone = 'error'
     else if (step.status === 'done') tone = 'done'
     else if (marked.has(step.id)) tone = waiting ? 'waiting' : 'active'
@@ -177,7 +177,7 @@ function styleSheet(p: string, theme: BarTheme, motion = true): string {
   return [
     `.${p}{${root}}`,
     auto,
-    `.${p} .sd{fill:var(--se)}`,
+    `.${p} .sd{fill:var(--gn)}`,
     `.${p} .sp{fill:var(--tr)}`,
     `.${p} .t{fill:var(--tr)}`,
     `.${p} .sa{fill:var(--ac)}`,

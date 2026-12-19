@@ -11,7 +11,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-2F6FEB?style=flat-square)](LICENSE)
 [![Claude Code mod](https://img.shields.io/badge/Claude%20Code-mod-555?style=flat-square)](#install)
-[![Version 0.3.6](https://img.shields.io/badge/version-0.3.6-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
+[![Version 0.3.7](https://img.shields.io/badge/version-0.3.7-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
 
 </div>
 
@@ -38,9 +38,9 @@ The UI ships in 10 languages; pick one with the `language` setting (English by d
 | Waiting for input | `Waiting for input` | Claude is waiting for your answer or a permission. |
 | Stalled | `waiting · <step>` | The active step has been silent past `stallSeconds`; the pulse slows down. |
 | Error | `Error · <step>` | A step's agent failed. |
-| Stopped | `Stopped` | The run was interrupted; every segment turns gray. |
+| Stopped | `Stopped` | The run was interrupted; every segment turns faint gray. |
 | Done | none | Every segment green and a check; the text and the count are left out on purpose. A task is not done while a subagent runs; it finishes when the last one reports, and reopens if a new subagent starts in the same turn. Once a new message or new work (a tool call) begins, the finished bar leaves and the live strip shows the work. |
-| No plan | the current activity | A thin activity strip while subagents run and there is no task list or plan. The bar has one segment per agent row of the expanded list (same order, done gray as in a task bar, running blue with a calm pulse, failed red, stopped faint); main-session activity without agents is one blue line. The dot is blue while work runs and gray when nothing does. The time is the running agent's own. The title names the working agent (one agent: its description; several: `2 agents`; main-session activity only: `Session`), the text after the bar is the detail (for example `sonnet · Edit a.ts` or `Read b.ts`). With `showAgents` off it shows only the count. |
+| No plan | the current activity | A thin activity strip while subagents run and there is no task list or plan. The bar has one segment per agent row of the expanded list (same order, done green as in a task bar, running blue with a calm pulse, failed red, stopped faint); main-session activity without agents is one blue line. The dot is blue while work runs and gray when nothing does. The time is the running agent's own. The title names the working agent (one agent: its description; several: `2 agents`; main-session activity only: `Session`), the text after the bar is the detail (for example `sonnet · Edit a.ts` or `Read b.ts`). With `showAgents` off it shows only the count. |
 
 ## Expanded view
 
@@ -67,7 +67,7 @@ Nothing else moves. Under `prefers-reduced-motion`, or with `shimmer` off, the b
 
 ## Terminal
 
-The terminal surface draws the same bar with characters and your terminal theme's colors: one `━` per step, a blank cell between phases, done steps dim, the active step in the accent color (amber on your turn or when waiting, red on error, all green when done), pending steps faint, and the same `done/total` count. The pulse dims the active step.
+The terminal surface draws the same bar with characters and your terminal theme's colors: one `━` per step, a blank cell between phases, done steps green, the active step in the accent color (amber on your turn or when waiting, red on error, all green when done), pending steps faint, and the same `done/total` count. The pulse dims the active step.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/terminal-dark.svg">
