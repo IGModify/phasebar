@@ -7,6 +7,8 @@ import { runningAgentsText, runningCountText } from './expandedData'
 import { MESSAGES } from './i18n'
 import type { Lang } from './i18n'
 import type { TaskItem, TaskListState } from './taskList'
+import { parseStoredContext, parseStoredLimits } from './usage'
+import type { StoredContext, UsageSnap } from './usage'
 
 // Helpers between the hooks (register.tsx) and the pure engine. Nothing here denies or rewrites
 // an event; failures are reported through `report` and never thrown out of a hook.
@@ -271,4 +273,48 @@ export function summaryLine(core: CoreState, lang: Lang = 'en'): string | null {
   if (agents !== '') parts.push(agents)
 
   return parts.length === 0 ? null : parts.join(' · ')
+}
+
+/** The account-wide rate-limit windows last known (`usage:limits`), passed resets dropped. Bad data is ignored and recorded. */
+export async function loadLimits($: EngineInterface, now: number): Promise<UsageSnap['limits']> {
+  const held = await $.store.get('usage:limits')
+  if (held === undefined || held === null) return []
+  const limits = parseStoredLimits(held, now)
+  if (limits === null) {
+    await report($, 'usage:limits', new Error('stored limits have a wrong shape, ignored'), true)
+
+    return []
+  }
+
+  return limits
+}
+
+export async function saveLimits($: EngineInterface, now: number, limits: UsageSnap['limits']): Promise<void> {
+  await $.store.set('usage:limits', { at: now, limits })
+}
+
+/** One session's last context fill, from the `usage:contexts` record (session id -> fill); null when none or the record is bad (recorded). */
+export async function loadContext($: EngineInterface, sessionId: string): Promise<StoredContext | null> {
+  const held = await $.store.get('usage:contexts')
+  if (held === undefined || held === null) return null
+  if (typeof held !== 'object' || Array.isArray(held)) {
+    await report($, 'usage:contexts', new Error('stored contexts have a wrong shape, ignored'), true)
+
+    return null
+  }
+  const value: unknown = Reflect.get(held, sessionId)
+  if (value === undefined) return null
+  const stored = parseStoredContext(value)
+  if (stored === null) await report($, 'usage:contexts', new Error(`stored context of ${sessionId} has a wrong shape, ignored`), true)
+
+  return stored
+}
+
+/** Saves a session's context fill (null removes it); the record keeps the newest SESSION_CAP sessions. */
+export async function saveContext($: EngineInterface, sessionId: string, value: StoredContext | null): Promise<void> {
+  const held = await $.store.get('usage:contexts')
+  const entries: [string, unknown][] =
+    typeof held === 'object' && held !== null && !Array.isArray(held) ? Object.entries(held).filter(entry => entry[0] !== sessionId && parseStoredContext(entry[1]) !== null) : []
+  if (value !== null) entries.push([sessionId, value])
+  await $.store.set('usage:contexts', Object.fromEntries(entries.slice(-SESSION_CAP)))
 }

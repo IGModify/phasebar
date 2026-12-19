@@ -91,6 +91,85 @@ export function snapOf(
   }
 }
 
+type Limit = UsageSnap['limits'][number]
+
+/** Drawing order of the windows: 5h, 7d, any other window, then the spend limit. */
+const LIMIT_RANK: Record<string, number> = { five_hour: 0, seven_day: 1, spend_limit: 3 }
+const rankOf = (kind: string): number => LIMIT_RANK[kind] ?? 2
+
+/** The windows in drawing order, whatever order the engine listed them in (equal ranks keep their order). */
+export function sortLimits(limits: readonly Limit[]): Limit[] {
+  return limits
+    .map((limit, index) => ({ limit, index }))
+    .sort((a, b) => rankOf(a.limit.kind) - rankOf(b.limit.kind) || a.index - b.index)
+    .map(entry => entry.limit)
+}
+
+/** A window whose reset time has passed no longer says anything; one without a reset time is kept. */
+export const liveLimit = (limit: Limit, now: number): boolean => limit.resetsAt === undefined || limit.resetsAt > now
+
+/** The last known windows with a new reading laid over them: a kind in the reading replaces its old figure, a kind the reading leaves out stays until its reset has passed. */
+export function mergeLimits(known: readonly Limit[], reading: readonly Limit[], now: number): Limit[] {
+  const seen = new Set(reading.map(limit => limit.kind))
+
+  return sortLimits([...known.filter(limit => !seen.has(limit.kind) && liveLimit(limit, now)), ...reading])
+}
+
+/**
+ * The snapshot after a reading. Windows are merged (see mergeLimits). The context fill of the reading wins; with none the last
+ * known fill (and its sizes) stays, except after a compaction (`accept`), which takes the reading as it is, null included.
+ */
+export function mergeUsage(known: UsageSnap, reading: UsageSnap, now: number, accept = false): UsageSnap {
+  const source = reading.context === null && !accept && known.context !== null ? known : reading
+  const sizes = source.tokens !== undefined && source.window !== undefined ? { tokens: source.tokens, window: source.window } : {}
+
+  return { context: source.context, ...sizes, limits: mergeLimits(known.limits, reading.limits, now) }
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** Checks one stored window; null for anything else. */
+function parseLimit(value: unknown): Limit | null {
+  if (!isRecord(value)) return null
+  const { kind, percent, resetsAt } = value
+  if (typeof kind !== 'string' || kind === '' || typeof percent !== 'number' || !Number.isFinite(percent) || percent < 0) return null
+  if (resetsAt !== undefined && (typeof resetsAt !== 'number' || !Number.isFinite(resetsAt))) return null
+
+  return { kind, percent: Math.round(percent), ...(resetsAt === undefined ? {} : { resetsAt }) }
+}
+
+/** The stored `{ at, limits }` record; null when the shape is wrong (the caller reports it). Passed resets are dropped. */
+export function parseStoredLimits(value: unknown, now: number): Limit[] | null {
+  if (!isRecord(value) || typeof value['at'] !== 'number' || !Array.isArray(value['limits'])) return null
+  const limits: Limit[] = []
+  for (const item of value['limits']) {
+    const limit = parseLimit(item)
+    if (limit === null) return null
+    limits.push(limit)
+  }
+
+  return sortLimits(limits.filter(limit => liveLimit(limit, now)))
+}
+
+/** What the store keeps of a session's context fill. */
+export type StoredContext = { context: number; tokens?: number; window?: number }
+
+/** The stored context of one session; null when the shape is wrong. */
+export function parseStoredContext(value: unknown): StoredContext | null {
+  if (!isRecord(value)) return null
+  const { context, tokens, window } = value
+  if (typeof context !== 'number' || !Number.isFinite(context) || context < 0) return null
+  if ((tokens === undefined) !== (window === undefined)) return null
+  if (typeof tokens === 'number' && typeof window === 'number') {
+    if (!Number.isFinite(tokens) || !Number.isFinite(window) || tokens < 0 || window <= 0) return null
+
+    return { context: Math.round(context), tokens, window }
+  }
+  if (tokens !== undefined) return null
+
+  return { context: Math.round(context) }
+}
+
 /** Two snapshots that draw the same (a reset time moving on counts, so the countdown stays right). */
 export function sameUsage(a: UsageSnap, b: UsageSnap): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
@@ -134,7 +213,7 @@ export function resetClock(at: number, lang: Lang, timeZone?: string): string {
   }
 }
 
-/** The meters in drawing order: context, then the windows as the engine listed them. `timeZone` is for tests; the clock is the person's own. */
+/** The meters in drawing order: context, then the windows as 5h, 7d, others, spend. `timeZone` is for tests; the clock is the person's own. */
 export function metersOf(snap: UsageSnap, now: number, lang: Lang, timeZone?: string): Meter[] {
   const words = MESSAGES[lang].usage
   const list: Meter[] = []
@@ -150,7 +229,7 @@ export function metersOf(snap: UsageSnap, now: number, lang: Lang, timeZone?: st
       tip: snap.tokens !== undefined && snap.window !== undefined ? `${tokensText(snap.tokens)} / ${tokensText(snap.window)} ${words.tokens}` : `${snap.context}% ${words.context}`,
     })
   }
-  for (const limit of snap.limits) {
+  for (const limit of sortLimits(snap.limits)) {
     const label = limitLabel(limit.kind, lang)
     const left = limit.resetsAt === undefined ? '' : countdownText(limit.resetsAt - now, lang)
     const clock = left === '' || limit.resetsAt === undefined ? '' : resetClock(limit.resetsAt, lang, timeZone)

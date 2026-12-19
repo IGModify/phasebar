@@ -4,7 +4,7 @@ import type { EngineInterface, Register, RenderElement, RenderInput, Timer } fro
 import type { AgentRow, EarlyReport, Task } from '../types'
 import { endedTasks, inFlightTasks, startedTask, stoppedTaskId } from './background'
 import type { TaskOutcome } from './background'
-import { loadOverride, parseStored, persist, report, safely, saveOverride, stripText, summaryLine, toolLabel } from './bridge'
+import { loadContext, loadLimits, loadOverride, parseStored, persist, report, safely, saveContext, saveLimits, saveOverride, stripText, summaryLine, toolLabel } from './bridge'
 import { ROW_INSET } from './barSvg'
 import { MESSAGES } from './i18n'
 import { checkModelAction, checkModelPlan, dropStalled, progress, reduce } from './engine'
@@ -19,7 +19,7 @@ import { commandList, effectiveReporting, readSettings } from './settings'
 import type { Settings } from './settings'
 import type { Lang } from './i18n'
 import { terminalRow } from './terminalRow'
-import { EMPTY_USAGE, metersOf, sameUsage, snapOf } from './usage'
+import { EMPTY_USAGE, mergeLimits, mergeUsage, metersOf, sameUsage, snapOf } from './usage'
 import type { UsageSnap } from './usage'
 import { GAP_HEADER_TO_LIST_PX, GAP_USAGE_TO_HEADER_PX } from './typeScale'
 import { desktopUsage, terminalUsage } from './usageRow'
@@ -540,7 +540,10 @@ export const register: Register = (on, options) => {
       }
     })
     await safely($, 'reporting tool', () => syncReportTool($))
-    if (settings.usageMeters) await safely($, 'usage', () => refreshUsage($))
+    if (settings.usageMeters) {
+      await safely($, 'usage', () => restoreUsage($))
+      await safely($, 'usage', () => refreshUsage($))
+    }
     await safely($, 'session.start', () =>
       enqueue(async () => {
         // Reload from the atoms: a real start or resume must not trust a cache from before.
@@ -722,6 +725,7 @@ export const register: Register = (on, options) => {
     const ran = await next(e)
     if (e.agentId === undefined) {
       await safely($, 'turn.complete', () => dispatch($, { type: 'turnComplete', isAborted: e.isAborted }))
+      if (settings.usageMeters) await safely($, 'usage', () => refreshUsage($))
     }
 
     return ran
@@ -778,7 +782,7 @@ export const register: Register = (on, options) => {
     })
     on('session.compact', async ($, e, next) => {
       const ran = await next(e)
-      await safely($, 'usage', () => refreshUsage($))
+      await safely($, 'usage', () => refreshUsage($, true))
 
       return ran
     })
@@ -854,26 +858,54 @@ function isSkinsRow(plugin: string): boolean {
   return plugin === 'skins' || plugin.startsWith('skins@')
 }
 
-/** Reads the engine's usage figures into the atom; an unchanged reading writes nothing, so nothing redraws. */
-async function refreshUsage($: EngineInterface): Promise<void> {
+/** Puts the stored figures on the meters at a start: the account's windows, and this session's context fill (none for a session the store has not seen, so /clear starts empty). */
+async function restoreUsage($: EngineInterface): Promise<void> {
+  const now = await $.clock.now()
+  const held = await read($, usageAtom)
+  const stored = await loadLimits($, now)
+  const limits = held.limits.length > 0 ? mergeLimits(stored, held.limits, now) : stored
+  const context = await loadContext($, await currentSessionId($))
+  const snap: UsageSnap = { context: context?.context ?? null, ...(context?.tokens === undefined ? {} : { tokens: context.tokens, window: context.window }), limits }
+  if (!sameUsage(held, snap)) await update($, usageAtom, () => snap)
+}
+
+/**
+ * Reads the engine's usage figures into the atom; an unchanged reading writes nothing, so nothing redraws. A reading never
+ * erases what an earlier one showed: a window or the context fill it leaves out stays (see mergeUsage). `compacted` takes the
+ * context as read, empty included. A change is saved: the windows for every session, the context for this one.
+ */
+async function refreshUsage($: EngineInterface, compacted = false): Promise<void> {
   // A summary breakdown is counted locally; it is asked for only for the compaction window it names.
   const usage = await $.session.usage({ breakdown: 'summary' })
-  const snap = snapOf(usage.context, usage.context.breakdown?.rawMaxTokens, usage.rateLimits)
-  if (sameUsage(await read($, usageAtom), snap)) return
+  const now = await $.clock.now()
+  const held: UsageSnap = await read($, usageAtom)
+  // The stored windows stand in when the atom has none yet (a reading that came before the start hook's restore).
+  const known: UsageSnap = held.limits.length > 0 ? held : { ...held, limits: await loadLimits($, now) }
+  const snap = mergeUsage(known, snapOf(usage.context, usage.context.breakdown?.rawMaxTokens, usage.rateLimits), now, compacted)
+  if (sameUsage(held, snap)) return
   await update($, usageAtom, () => snap)
+  await safely($, 'usage save', async () => {
+    if (JSON.stringify(held.limits) !== JSON.stringify(snap.limits)) await saveLimits($, now, snap.limits)
+    if (held.context !== snap.context || held.tokens !== snap.tokens || held.window !== snap.window) {
+      await saveContext($, await currentSessionId($), snap.context === null ? null : { context: snap.context, ...(snap.tokens === undefined ? {} : { tokens: snap.tokens, window: snap.window }) })
+    }
+  })
 }
 
 /** Compact now: the same compaction /compact makes, between turns. A skip or a failure is told; the button comes back. */
 async function runCompact($: EngineInterface): Promise<void> {
+  // A compaction that ran resets the context: its next reading is taken as it is, empty included. A skipped one changed nothing.
+  let compacted = false
   try {
     const result = await $.session.compact()
+    compacted = result.skip === undefined
     if (result.skip !== undefined) $.ui.toast(`phasebar: ${result.skip}`.slice(0, 160))
   } catch (error) {
     await report($, 'compact', error)
   } finally {
     await safely($, 'usage', async () => {
       await update($, compactingAtom, () => false)
-      await refreshUsage($)
+      await refreshUsage($, compacted)
     })
   }
 }
