@@ -2,12 +2,12 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
-  <img src="assets/hero-light.svg" alt="phasebar: a phased progress bar above the Claude Code prompt" width="880">
+  <img src="assets/hero-light.svg" alt="phasebar, a live task progress bar above the Claude Code prompt, with one segment per step, subagent and background command" width="880">
 </picture>
 
 # phasebar
 
-**A phased progress bar above the prompt, for task lists, plans and subagents.**
+**A better task progress view for Claude Code: a live progress bar for tasks, subagents and background commands.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-2F6FEB?style=flat-square)](LICENSE)
 [![Claude Code mod](https://img.shields.io/badge/Claude%20Code-mod-555?style=flat-square)](#install)
@@ -15,21 +15,28 @@
 
 </div>
 
-phasebar shows the progress of what Claude is doing, as a bar you can read at a glance, in the desktop app and in the terminal. It follows Claude's own task list, its subagents and its background tasks, reading calls Claude Code already makes: no plan mode and no extra tokens.
+phasebar is a community Claude Code plugin (mod) that pins a live progress bar above the prompt, in the desktop app and in the terminal. It follows the task list (todo list) Claude already keeps, plus subagents and background tasks, and falls back to the plan from plan mode. It reads calls Claude Code already makes, so it adds no tokens to your requests.
+
+Claude Code's built-in task card is a static list inside the transcript, and it scrolls away as work continues. phasebar keeps the same progress in one place, including the agents and background commands the list does not show.
+
+## Features
 
 - **Phases and steps.** Task list items become steps; in an approved plan, headings become phases and bullets become steps. Each step is one flat 3 px segment, with a wider gap between phases and a muted `done/total` count (for example `2/4`) on the right.
-- **Subagents on steps.** A subagent is bound to a step when its description equals the step title exactly. An unbound subagent adds its own segment after the steps, and the `done/total` count includes it.
+- **Subagents on steps.** A subagent works on a step when its description equals the step title, or when it starts while one task-list step is active. A subagent resumed by a follow-up message picks its step up again. Any other subagent adds its own segment after the steps, and the `done/total` count includes it.
 - **Background tasks.** A shell command that runs in the background (`run_in_background`, or moved there with Ctrl+B) and a Monitor are tracked like subagents: one row in the expanded list (the task's description, else its command; the detail says `shell` or `monitor`) and one segment in the bar, blue while it runs, green when it finishes, red when it fails, faint when it is stopped. They bind to a step by the same rules as subagents, except that a plan step is never claimed by order.
+- **Models and time.** Shows the main session's model and each agent's model, and elapsed time.
 - **Honest states.** Running, your turn, waiting for input, stalled, error, stopped, done.
+- **Activity strip.** With no task list or plan, a thin strip shows what agents and the main session are doing.
+- **Built-in task card hidden.** The `hideTaskCard` option (on by default) hides Claude Code's own task-list card in the transcript, because the bar replaces it.
 - **Quiet motion.** A calm opacity pulse on the active segment while it runs; off under reduced motion. Colour only says state.
 
-The UI ships in 10 languages; pick one with the `language` setting (English by default).
+The UI ships in 10 languages (see [Languages](#languages)).
 
 ## States
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/states-dark.svg">
-  <img src="assets/states-light.svg" alt="The phasebar row in each state: running, your turn, waiting for input, stalled, error, stopped, done and no plan">
+  <img src="assets/states-light.svg" alt="phasebar progress bar in each state for Claude Code tasks: running, your turn, waiting for input, stalled, error, stopped, done and no plan">
 </picture>
 
 | State | Label shown | Meaning |
@@ -49,7 +56,7 @@ Press the chevron on the row to open the phase list. Only the active phase lists
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/expanded-dark.svg">
-  <img src="assets/expanded-light.svg" alt="The expanded view: phases, steps with agent model and tool, a retry count and a step added by a plan revision">
+  <img src="assets/expanded-light.svg" alt="phasebar expanded view of the Claude Code task list: phases, steps with subagent model and tool, a retry count and a step added by a plan revision">
 </picture>
 
 - Each step shows the agent working on it as `model · tool`, for example `haiku 5.5 · Grep`.
@@ -72,14 +79,14 @@ The terminal surface draws the same bar with characters and your terminal theme'
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/terminal-dark.svg">
-  <img src="assets/terminal-light.svg" alt="phasebar in a terminal: block-character bars for running, your turn and done">
+  <img src="assets/terminal-light.svg" alt="phasebar progress bar in the Claude Code terminal: block-character bars for running, your turn and done">
 </picture>
 
 ## How it works
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/flow-dark.svg">
-  <img src="assets/flow-light.svg" alt="Claude's task list and subagents, steps and agent segments, the bar">
+  <img src="assets/flow-light.svg" alt="How phasebar works: the Claude Code task list (TodoWrite), subagents and background tasks become steps and segments in one progress bar">
 </picture>
 
 phasebar watches the work Claude is already doing in your session and turns it into progress you can read at a glance. There is nothing to set up and no plan mode to enter.
@@ -126,10 +133,33 @@ In the desktop app, where `/plugin` does not run: click + next to the prompt box
 - `/phasebar-clear`: remove the bar and the subagent and background task rows.
 - `/phasebar-report`: turn layer 2 reporting on or off for this session.
 
+## Languages
+
+Set `language` to one of: `en` English (default), `tr` Turkish, `es` Spanish, `zh` Simplified Chinese, `ja` Japanese, `de` German, `ru` Russian, `fr` French, `pt` Brazilian Portuguese, `ko` Korean. The bar, status texts and slash commands follow it.
+
 ## Layer 2: model reporting
 
 Layer 1 needs nothing from the model: it reads task lists, plans and subagent events. Layer 2 is optional and off by default. When on, the main session gets a `progress` tool (seen by the model as `mcp__phasebar__progress`) to report its plan and steps. This costs roughly 200 tokens per request.
 
+## FAQ
+
+**Does phasebar use extra tokens?**
+No. By default it only reads calls Claude Code already makes. The optional layer 2 reporting (off by default) costs roughly 200 tokens per request.
+
+**Does it work in the terminal?**
+Yes. The terminal draws the same bar with characters and your theme's colors. The desktop app is supported too.
+
+**Does it work without plan mode?**
+Yes. It follows the task list Claude keeps (`TodoWrite`, `TaskCreate` and `TaskUpdate` in the terminal, `update_plan` in the desktop app). An approved plan from plan mode is only a fallback when there is no task list.
+
+**How do I see the built-in task card again?**
+Set `hideTaskCard` to `false`. Errored calls and the expanded view (ctrl+o) show the card even when it is hidden.
+
+**Is it official?**
+No. It is a community mod, not made by Anthropic.
+
 ## License
 
 MIT
+
+Community mod for Claude Code. Not affiliated with or endorsed by Anthropic.
