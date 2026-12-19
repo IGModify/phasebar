@@ -131,6 +131,7 @@ export function parseStored(value: unknown): CoreState | null {
   const list = parseStoredList(rec.taskList)
   if (list !== null) state.taskList = list
   if (typeof rec.turnStartedAt === 'number' && rec.turnStartedAt > 0) state.turnStartedAt = rec.turnStartedAt
+  if (typeof rec.mainModel === 'string' && rec.mainModel !== '') state.mainModel = rec.mainModel
 
   return state
 }

@@ -15,6 +15,8 @@ export type CoreState = {
   taskList?: TaskListState | null
   /** When the current main turn started (ms); the strip's clock and its relevance cut. Absent before the first turn start. */
   turnStartedAt?: number
+  /** The main session's model as the last model request named it (changes with /model); absent before the first request. */
+  mainModel?: string
 }
 
 /** One subagent of this session as the engine's list shows it (the caller leaves teammates out). */
@@ -59,7 +61,10 @@ export type CoreEvent =
   | { type: 'turnStart'; at: number }
   | { type: 'turnComplete'; isAborted: boolean; at: number }
   | { type: 'awaitingInput'; on: boolean; at: number }
-  | { type: 'tick'; at: number; stallMs: number; lastPhaseStallMs: number }
+  /** `streaming`: a model request is in flight and its stream is alive (thinking or text arriving): that is work, never a stall. */
+  | { type: 'tick'; at: number; stallMs: number; lastPhaseStallMs: number; streaming?: boolean }
+  /** The main session's model, as a model request names it; only a change matters. */
+  | { type: 'mainModel'; model: string; at: number }
   /** `listed`: the engine's own agent list; a running one the state lacks is added, a running row it shows ended is settled by it. */
   | { type: 'restore'; at: number; alive: string[]; resumed: boolean; listed?: ListedAgent[] }
   | { type: 'clear'; at: number }
@@ -786,6 +791,9 @@ function onAwaitingInput(state: CoreState, event: Extract<CoreEvent, { type: 'aw
 function onTick(state: CoreState, event: Extract<CoreEvent, { type: 'tick' }>): CoreState {
   const task = state.task
   if (task === null || task.status !== 'running') return state
+  // A live model stream (the main model or an agent thinking or writing) is work: it keeps the stall clock at zero,
+  // so a stall can only start once the stream has been quiet for the full threshold.
+  if (event.streaming === true) return { ...state, lastEventAt: event.at }
   const phaseNo = phaseIndexOf(task, allSteps(task).findIndex(step => step.status === 'active'))
   const inLastPhase = task.phases.length > 0 && phaseNo === task.phases.length - 1
   const threshold = inLastPhase ? event.lastPhaseStallMs : event.stallMs
@@ -903,6 +911,8 @@ function apply(state: CoreState, event: Exclude<CoreEvent, { type: 'tick' }>): C
       return onBgTasks(state, event)
     case 'clear':
       return dropTask(state)
+    case 'mainModel':
+      return event.model === state.mainModel ? state : { ...state, mainModel: event.model }
     case 'modelStep':
       return onModelStep(state, event)
     case 'modelPlan':
@@ -910,11 +920,30 @@ function apply(state: CoreState, event: Exclude<CoreEvent, { type: 'tick' }>): C
   }
 }
 
+/**
+ * Gives the main session's attempts the model that worked them: the running ones always (so a /model change moves
+ * the active step along), a just-closed one without a model once. Earlier finished attempts keep the model they had.
+ */
+function stampMainModel(task: Task, model: string, at: number): Task {
+  let changed = false
+  const stamp = (attempt: Attempt): Attempt => {
+    if (attempt.agentId !== MAIN_AGENT || attempt.model === model) return attempt
+    if (attempt.status !== 'running' && !(attempt.model === undefined && attempt.endedAt === at)) return attempt
+    changed = true
+
+    return { ...attempt, model }
+  }
+  const out = mapSteps(task, step => (step.attemptLog === undefined ? step : { ...step, attemptLog: step.attemptLog.map(stamp) }))
+
+  return changed ? out : task
+}
+
 export function reduce(state: CoreState, event: CoreEvent): CoreState {
   if (event.type === 'tick') return onTick(state, event)
   const next = apply(state, event)
+  const stamped = next.task === null || next.mainModel === undefined ? next.task : stampMainModel(next.task, next.mainModel, event.at)
   // Any non-tick event ends a stall, then the status is re-derived.
-  const task = next.task === null ? null : settle(withoutOverlay(next.task, 'stalled'), next.agents, event.at)
+  const task = stamped === null ? null : settle(withoutOverlay(stamped, 'stalled'), next.agents, event.at)
 
   return { ...next, task, lastEventAt: event.at }
 }

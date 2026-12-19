@@ -12,6 +12,8 @@ export type Settings = {
   reporting: boolean
   shimmer: boolean
   showAgents: boolean
+  /** Hide the host's own task-list card (the transcript row of the task-list tools): the bar already shows it. */
+  hideTaskCard: boolean
   /** Milliseconds a finished bar stays; 0 keeps it until the next message. */
   doneMs: number
   /** Milliseconds without any event before a task counts as stalled. */
@@ -41,6 +43,7 @@ export function readSettings(options: Readonly<Record<string, unknown>>): Settin
     reporting: options['reporting'] === true,
     shimmer: options['shimmer'] !== false,
     showAgents: options['showAgents'] !== false,
+    hideTaskCard: options['hideTaskCard'] !== false,
     doneMs: whole(options['doneSeconds'], DEFAULT_DONE_SECONDS, 0, MAX_SECONDS) * 1000,
     stallMs: stallSeconds * 1000,
     lastPhaseStallMs: Math.min(stallSeconds, LAST_PHASE_STALL_SECONDS) * 1000,

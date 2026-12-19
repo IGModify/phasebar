@@ -2,7 +2,7 @@ import type { AgentRow, Task } from '../types'
 import { agentsPart, isAgentStrip, counterText, statusParts, statusText } from './bridge'
 import { barBoxWidth } from './barSvg'
 import { activeStep, progress, waitingOnAgents, withAgentSegments } from './engine'
-import { runningAgentsText, runningCountText } from './expandedData'
+import { mainModelOf, runningAgentsText, runningCountText } from './expandedData'
 import { clean, formatDuration, shortTitle } from './format'
 import { displayWidth, MESSAGES, worstElapsed, worstWord } from './i18n'
 import type { Lang } from './i18n'
@@ -109,7 +109,10 @@ export function rowParts(task: Task, agents: AgentRow[], activity: string | null
     return { fixed: word, title: clean(agentText(on, agents, lang)), agents: '' }
   }
 
-  return { fixed: status.word, title: clean(status.title), agents: running }
+  // No agent runs: the main session works the active step, so its model takes the suffix's place.
+  const model = running === '' && (task.status === 'running' || task.status === 'stalled') ? mainModelOf(activeStep(task)) : ''
+
+  return { fixed: status.word, title: clean(status.title), agents: running === '' ? model : running }
 }
 
 /** Rough text width in px for the 14px system-ui medium face; a little generous. East Asian wide characters count double. */

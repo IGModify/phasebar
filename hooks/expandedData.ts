@@ -1,5 +1,5 @@
 import type { AgentRow, AgentStatus, Step, Task } from '../types'
-import { activeStep, agentStep, nextOpenStep } from './engine'
+import { activeStep, agentStep, MAIN_AGENT, nextOpenStep } from './engine'
 import { clean, formatDuration, shortModel } from './format'
 import { MESSAGES } from './i18n'
 import type { Lang } from './i18n'
@@ -117,8 +117,19 @@ export function runningAgentsText(agents: AgentRow[], lang: Lang): string {
   return [lead, tool].filter(part => part !== '').join(' · ')
 }
 
+/** The model of the main session's latest attempt at the step ("opus 5.5"), or empty when none was recorded. */
+export function mainModelOf(step: Step | null): string {
+  const attempt = [...(step?.attemptLog ?? [])].reverse().find(a => a.agentId === MAIN_AGENT && a.model !== undefined)
+
+  return attempt?.model === undefined ? '' : shortModel(attempt.model)
+}
+
+/** Running agents of the step; when none runs, the model of the main session that worked it (active or finished). */
 function agentText(step: Step, agents: AgentRow[], lang: Lang): string {
-  return runningAgentsText(agents.filter(agent => agent.stepId === step.id), lang)
+  const own = runningAgentsText(agents.filter(agent => agent.stepId === step.id), lang)
+  if (own !== '' || step.status === 'pending') return own
+
+  return mainModelOf(step)
 }
 
 function stepLine(step: Step, now: number, agents: AgentRow[], lang: Lang): StepLine {

@@ -11,7 +11,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-2F6FEB?style=flat-square)](LICENSE)
 [![Claude Code mod](https://img.shields.io/badge/Claude%20Code-mod-555?style=flat-square)](#install)
-[![Version 0.4.0](https://img.shields.io/badge/version-0.4.0-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
+[![Version 0.4.1](https://img.shields.io/badge/version-0.4.1-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
 
 </div>
 
@@ -116,6 +116,7 @@ In the desktop app, where `/plugin` does not run: click + next to the prompt box
 | `reporting` | off | Layer 2: lets the model report its own plan and steps through the `progress` tool. |
 | `shimmer` | on | Calm opacity pulse on the active segment. Stays off under reduced motion. |
 | `showAgents` | on | Shows subagent rows, agent info on step rows, and the agent count. |
+| `hideTaskCard` | on | Hides the host's own task-list rows in the transcript (`update_plan`, `TodoWrite`, `TaskCreate`, `TaskUpdate`), since the bar shows the same progress. Errored calls and the expanded view (ctrl+o) still show them. |
 | `doneSeconds` | 60 | Seconds a finished bar stays visible (0 to 86400). 0 keeps it until the next message. |
 | `stallSeconds` | 60 | Seconds of silence before the bar shows "waiting" (minimum 10; at most 30 in the last phase). |
 

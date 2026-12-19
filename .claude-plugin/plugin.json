@@ -1,6 +1,6 @@
 {
   "name": "phasebar",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Phased progress bar above the prompt for task lists, plans and subagents.",
   "author": {
     "name": "IGModify"
@@ -45,6 +45,12 @@
       "type": "boolean",
       "title": "Show subagent rows",
       "description": "Shows subagent rows, the agent info on step rows and the \"N agents\" text.",
+      "default": true
+    },
+    "hideTaskCard": {
+      "type": "boolean",
+      "title": "Hide the task-list card",
+      "description": "Hides the host's own task-list rows in the transcript (the progress bar already shows them). Errored calls and the expanded view (ctrl+o) still show them.",
       "default": true
     },
     "doneSeconds": {

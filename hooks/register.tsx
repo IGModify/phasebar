@@ -28,6 +28,9 @@ const lastEventAt = atom(lastEventAtRef, 0)
 /** When the current main turn started (0 = none seen); the no-plan strip's clock. */
 const turnStartedAtRef = { plugin: 'phasebar', key: 'turnStartedAt' } as const
 const turnStartedAt = atom(turnStartedAtRef, 0)
+/** The main session's model as the last model request named it ('' = not seen yet). */
+const mainModelRef = { plugin: 'phasebar', key: 'mainModel' } as const
+const mainModelAtom = atom(mainModelRef, '')
 /** Session-only: reports that beat their spawn (see engine onReport). */
 const earlyReportsRef = { plugin: 'phasebar', key: 'earlyReports' } as const
 const earlyReports = atom(earlyReportsRef, [] as EarlyReport[])
@@ -50,6 +53,8 @@ const activity = atom(activityRef, null as string | null)
 const motionFrame = atom({ plugin: 'phasebar', key: 'motionFrame' } as const, 0)
 
 const TICK_MS = 5000
+/** A model stream that sent nothing for this many ticks (5 min) is no longer counted as work: a hung one may stall. */
+const STREAM_QUIET_TICKS = 60
 /** Terminal shimmer: at most 10 frames a second. */
 const FRAME_MS = 100
 const FRAME_WRAP = 1_000_000
@@ -75,6 +80,7 @@ async function readAtoms($: EngineInterface): Promise<CoreState> {
     earlyReports: await read($, earlyReports),
     taskList: await read($, taskList),
     ...(((await read($, turnStartedAt)) > 0) ? { turnStartedAt: await read($, turnStartedAt) } : {}),
+    ...(((await read($, mainModelAtom)) !== '') ? { mainModel: await read($, mainModelAtom) } : {}),
   }
 }
 
@@ -96,6 +102,7 @@ async function writeCore($: EngineInterface, before: CoreState, after: CoreState
     if (before.earlyReports !== after.earlyReports) await $.state.set(earlyReportsRef, after.earlyReports ?? [])
     if ((before.taskList ?? null) !== (after.taskList ?? null)) await $.state.set(taskListRef, after.taskList ?? null)
     if ((before.turnStartedAt ?? 0) !== (after.turnStartedAt ?? 0)) await $.state.set(turnStartedAtRef, after.turnStartedAt ?? 0)
+    if ((before.mainModel ?? '') !== (after.mainModel ?? '')) await $.state.set(mainModelRef, after.mainModel ?? '')
   } catch (error) {
     // A half-published state: drop the cache so the next job reloads what the atoms really hold.
     cache = null
@@ -143,6 +150,24 @@ let motionTicks = 0
 /** The registered `progress` tool while reporting is on; null while it is off (or after a reload, which drops it). */
 let reportTool: { dispose: () => Promise<void> } | null = null
 let toolChain: Promise<void> = Promise.resolve()
+/**
+ * Model requests in flight (the main model's and the agents'), keyed by turn and step. `quiet` counts the ticks since
+ * the stream last sent a chunk (thinking, text, tool arguments); it is reset by every chunk and costs no store write.
+ */
+const streams = new Map<string, { quiet: number }>()
+/** The last main model dispatched; an unchanged model costs nothing. */
+let lastMainModel = ''
+
+/** Whether any model stream is alive (sent a chunk within STREAM_QUIET_TICKS ticks); counts the tick that asks. */
+function streamingNow(): boolean {
+  let alive = false
+  for (const stream of streams.values()) {
+    if (stream.quiet < STREAM_QUIET_TICKS) alive = true
+    stream.quiet += 1
+  }
+
+  return alive
+}
 
 // One event at a time through read -> reduce -> write, so concurrent hooks never lose an update.
 function enqueue<T>(job: () => Promise<T>): Promise<T> {
@@ -165,7 +190,8 @@ async function currentSessionId($: EngineInterface): Promise<string> {
 function syncTimer($: EngineInterface, core: CoreState): void {
   if (isLive(core) && timer === null) {
     timer = $.clock.every(TICK_MS, () => {
-      void safely($, 'tick', () => dispatch($, { type: 'tick', stallMs: settings.stallMs, lastPhaseStallMs: settings.lastPhaseStallMs }))
+      const streaming = streamingNow()
+      void safely($, 'tick', () => dispatch($, { type: 'tick', stallMs: settings.stallMs, lastPhaseStallMs: settings.lastPhaseStallMs, streaming }))
     })
   } else if (!isLive(core) && timer !== null) {
     timer.cancel()
@@ -298,6 +324,8 @@ function dispatch($: EngineInterface, draft: Draft): Promise<void> {
  * reach the list through the `taskCalls` of its `Agent` result instead.
  */
 const MAIN_LIST_TOOLS: ReadonlySet<string> = new Set(['mcp__ccd_turn__update_plan', 'mcp__ccd_turn__wrap_up', 'TodoWrite', 'TaskCreate', 'TaskUpdate'])
+/** The task-list tools whose transcript row is the host's own card (wrap_up writes the recap, not the list, so it stays). */
+const TASK_CARD_TOOLS: ReadonlySet<string> = new Set([...MAIN_LIST_TOOLS].filter(tool => tool !== 'mcp__ccd_turn__wrap_up'))
 
 /** Reads the list inside the chain, so two quick task calls never work from the same stale list, and dispatches the result. */
 function applyToList($: EngineInterface, compute: (prev: TaskListState | null) => TaskListUpdate): Promise<void> {
@@ -727,6 +755,27 @@ export const register: Register = (on, options) => {
     return ran
   })
 
+  // One model request. Its stream (thinking, text, tool arguments) is the proof the model works: while chunks arrive
+  // the bar is never stalled (see `streams`). The main request also names the session's model, which can change with /model.
+  // The chunks pass through untouched.
+  on('turn.step', async function* ($, e, next) {
+    const key = `${e.turnId}:${e.index}`
+    const stream = { quiet: 0 }
+    streams.set(key, stream)
+    if (e.agentId === undefined && e.model !== '' && e.model !== lastMainModel) {
+      lastMainModel = e.model
+      await safely($, 'turn.step', () => dispatch($, { type: 'mainModel', model: e.model }))
+    }
+    try {
+      for await (const chunk of next(e)) {
+        stream.quiet = 0
+        yield chunk
+      }
+    } finally {
+      streams.delete(key)
+    }
+  })
+
   // The session's own "waiting on the person" state: permission prompts, questions, dialogs.
   on('session.state', async ($, e, next) => {
     const ran = await next(e)
@@ -737,6 +786,23 @@ export const register: Register = (on, options) => {
     }
 
     return ran
+  })
+
+  // The host's own task-list card: hidden (an empty Box) while the option is on. Errored, interrupted and expanded rows
+  // (ctrl+o, --verbose) and every other tool pass untouched; any failure leaves the row as it was.
+  on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
+    try {
+      const props = e.props
+      if (!settings.hideTaskCard || !TASK_CARD_TOOLS.has(props.tool)) return next(e)
+      if (props.isErrored || props.isInterrupted || props.isExpanded === true) return next(e)
+      const { Box } = $.ui.resolve(e)
+
+      return <Box />
+    } catch (error) {
+      await report($, 'tool card', error)
+
+      return next(e)
+    }
   })
 
   // Desktop and terminal: the compact row. Every other surface: the temporary one-line summary.

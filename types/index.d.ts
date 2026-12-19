@@ -17,6 +17,8 @@ export type Attempt = {
   startedAt: number
   endedAt?: number
   status: AgentStatus
+  /** The main session's model while it worked this attempt (main attempts only; a subagent's model is on its AgentRow). */
+  model?: string
 }
 
 export type Step = {
@@ -95,6 +97,8 @@ declare module 'claude-code' {
       lastEventAt: number
       /** When the current main turn started (ms); 0 = none seen. */
       turnStartedAt: number
+      /** The main session's model as the last model request named it; '' = not seen yet. */
+      mainModel: string
       /** Id of the row the person closed with the x ('activity' for the strip); null while nothing is closed. */
       hiddenFor: string | null
       isExpanded: boolean
