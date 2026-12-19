@@ -8,6 +8,7 @@ import { withAgentSegments } from './engine'
 import { stripBarTask } from './expandedData'
 import type { Lang } from './i18n'
 import { MESSAGES } from './i18n'
+import { SMALL_SIZE } from './typeScale'
 import { cutToWidth, elapsedText, rowLabel, rowLayout, mainWorking, rowParts, rowTitle, stateLabel, stepCountText, stripLive } from './rowText'
 
 // Compact row of the desktop surface: dot · title · step segments · label · step count · elapsed · buttons.
@@ -71,6 +72,9 @@ function noop(): void {
 /** Pixels a Box cell stands for on the desktop. */
 const PX_PER_CELL = 8
 
+/** Margin on the title's pre-cut budget: the host's ellipsis does the real cut. */
+const TITLE_SLACK = 1.12
+
 export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts: RowOptions): RenderElement {
   const { Box, Text, Button, Svg } = el
   const onCollapse = opts.onCollapse ?? noop
@@ -84,7 +88,9 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
   // The strip's bar: one segment per agent row of the expanded list (a plain task: the same as `drawn`).
   const barTask = task.status === 'noPlan' ? stripBarTask(task, agents, undefined, mainWorking(opts.activity, agents, lang)) : drawn
   const layout = rowLayout(drawn, parts, opts.now, opts.rowWidth - 2 * ROW_INSET * PX_PER_CELL, fullTitle, lang, barTask)
-  const title = cutToWidth(fullTitle, layout.titleWidth)
+  // The estimate (7.6 px a cell) runs a little wide of the real face, so the pre-cut gets a margin; the Text's own
+  // truncate-end (flexShrink 1, minWidth 0) makes the final cut, only when the row truly cannot fit the title.
+  const title = cutToWidth(fullTitle, Math.ceil(layout.titleWidth * TITLE_SLACK))
   const alt = rowLabel(task, agents, opts.activity, lang)
   const bar = barSvg(barTask, { width: layout.barWidth, theme: opts.theme, shimmer: opts.shimmer, now: opts.now, lang, live, ...(task.status === 'noPlan' ? {} : { title: counterText(drawn, lang) }) })
   const dot = statusDotSvg(task, { theme: opts.theme, now: opts.now, live })
@@ -130,11 +136,11 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
   const tail = (
     <Box key="tail" flexDirection="row" alignItems="center" gap="md" flexShrink={0}>
       {count === '' ? null : (
-        <Text key="count" tabular color="inactive">
+        <Text key="count" tabular size={SMALL_SIZE} color="inactive">
           {count}
         </Text>
       )}
-      <Text tabular color="inactive">
+      <Text tabular size={SMALL_SIZE} color="inactive">
         {elapsedText(task, opts.now, lang)}
       </Text>
       <Button key="collapse" label={opts.collapsed ? '▸' : '▾'} plain dimColor onPress={onCollapse} />

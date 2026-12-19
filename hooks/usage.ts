@@ -1,5 +1,5 @@
 import type { Lang } from './i18n'
-import { MESSAGES } from './i18n'
+import { LOCALE, MESSAGES } from './i18n'
 
 // Usage meters: the data side (snapshot, tones, texts). Pure: no `$`, no I/O. The drawing is in usageSvg.ts
 // (desktop track) and usageRow.tsx (rows); the engine calls are in register.tsx.
@@ -8,6 +8,9 @@ import { MESSAGES } from './i18n'
 export type UsageSnap = {
   /** Context fill in percent, against the compaction window; null while the engine has no reading (fresh or just compacted). */
   context: number | null
+  /** Tokens of the last response and the window they count against (the compaction window when it is the smaller); both or neither. */
+  tokens?: number
+  window?: number
   limits: { kind: string; percent: number; resetsAt?: number }[]
 }
 
@@ -25,8 +28,10 @@ export type Meter = {
   tone: Tone
   /** Muted text after the percent text: the time left to the window's reset; '' for the context or a passed reset. */
   reset: string
-  /** What a screen reader or a tooltip says. */
+  /** What a screen reader says. */
   alt: string
+  /** The hover text: context "142k / 200k tokens", a window "Resets Sat 14:00"; the alt when there is nothing more. */
+  tip: string
 }
 
 /** From this context fill the Compact now button shows. */
@@ -70,8 +75,12 @@ export function snapOf(
   rawWindow: number | undefined,
   limits: readonly { kind: string; percentUsed: number; resetsAt?: string }[],
 ): UsageSnap {
+  const window = rawWindow !== undefined && rawWindow > 0 && rawWindow < context.window ? rawWindow : context.window
+  const sizes = context.tokens !== undefined && context.tokens >= 0 && window > 0 ? { tokens: Math.round(context.tokens), window: Math.round(window) } : {}
+
   return {
     context: contextPercentOf(context, rawWindow),
+    ...sizes,
     limits: limits
       .filter(limit => Number.isFinite(limit.percentUsed))
       .map(limit => {
@@ -96,7 +105,7 @@ export function limitLabel(kind: string, lang: Lang): string {
   return kind.replace(/_/g, ' ')
 }
 
-/** Time left, shortest form: "12 min", "3 h 20 min", "2 d 5 h". '' when it is over. */
+/** Time left, shortest form: "12m", "3h 20m", "2d 5h" (the units follow the language). '' when it is over. */
 export function countdownText(ms: number, lang: Lang): string {
   if (!(ms > 0)) return ''
   const words = MESSAGES[lang]
@@ -108,8 +117,25 @@ export function countdownText(ms: number, lang: Lang): string {
   return words.usage.days(String(Math.floor(hours / 24)), String(hours % 24))
 }
 
-/** The meters in drawing order: context, then the windows as the engine listed them. */
-export function metersOf(snap: UsageSnap, now: number, lang: Lang): Meter[] {
+/** Token count, short: 950, 142k, 1M, 1.5M. */
+export function tokensText(n: number): string {
+  if (n >= 1_000_000) return `${Math.round(n / 100_000) / 10}M`
+  if (n >= 1000) return `${Math.round(n / 1000)}k`
+
+  return String(Math.round(n))
+}
+
+/** The clock time of a reset in the language's own form: weekday and 24 h time ("Sat 14:00", "Cmt 14:00"). */
+export function resetClock(at: number, lang: Lang, timeZone?: string): string {
+  try {
+    return new Intl.DateTimeFormat(LOCALE[lang], { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...(timeZone === undefined ? {} : { timeZone }) }).format(new Date(at))
+  } catch {
+    return ''
+  }
+}
+
+/** The meters in drawing order: context, then the windows as the engine listed them. `timeZone` is for tests; the clock is the person's own. */
+export function metersOf(snap: UsageSnap, now: number, lang: Lang, timeZone?: string): Meter[] {
   const words = MESSAGES[lang].usage
   const list: Meter[] = []
   if (snap.context !== null) {
@@ -121,11 +147,14 @@ export function metersOf(snap: UsageSnap, now: number, lang: Lang): Meter[] {
       tone: contextTone(snap.context),
       reset: '',
       alt: `${snap.context}% ${words.context}`,
+      tip: snap.tokens !== undefined && snap.window !== undefined ? `${tokensText(snap.tokens)} / ${tokensText(snap.window)} ${words.tokens}` : `${snap.context}% ${words.context}`,
     })
   }
   for (const limit of snap.limits) {
     const label = limitLabel(limit.kind, lang)
     const left = limit.resetsAt === undefined ? '' : countdownText(limit.resetsAt - now, lang)
+    const clock = left === '' || limit.resetsAt === undefined ? '' : resetClock(limit.resetsAt, lang, timeZone)
+    const alt = `${limit.percent}% ${label}${left === '' ? '' : ` · ${words.resetsIn(left)}`}`
     list.push({
       id: limit.kind,
       isContext: false,
@@ -133,7 +162,8 @@ export function metersOf(snap: UsageSnap, now: number, lang: Lang): Meter[] {
       percent: limit.percent,
       tone: limitTone(limit.percent),
       reset: left,
-      alt: `${limit.percent}% ${label}${left === '' ? '' : ` · ${words.resetsIn(left)}`}`,
+      alt,
+      tip: clock === '' ? alt : `${words.resetAt(clock)}`,
     })
   }
 

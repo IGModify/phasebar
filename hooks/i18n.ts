@@ -68,6 +68,9 @@ export interface Messages {
     minutes: (m: string) => string
     days: (d: string, h: string) => string
     compact: string
+    compactLink: string
+    tokens: string
+    resetAt: (when: string) => string
   }
   /** Descriptions of the slash commands (the command picker). */
   describe: {
@@ -99,9 +102,9 @@ const EN: Messages = {
   markAlt: { done: 'done', active: 'running', pending: 'pending', error: 'error', stopped: 'stopped' },
   addedAlt: 'added in revision',
   removedInRevision: 'removed in revision',
-  seconds: s => `${s} s`,
-  minutesSeconds: (m, s) => `${m} min ${s} s`,
-  hoursMinutes: (h, m) => `${h} h ${m} min`,
+  seconds: s => `${s}s`,
+  minutesSeconds: (m, s) => `${m}m ${s}s`,
+  hoursMinutes: (h, m) => `${h}h ${m}m`,
   steps: n => `${n} ${n === 1 ? 'step' : 'steps'}`,
   agents: n => `${n} ${n === 1 ? 'agent' : 'agents'}`,
   background: n => `${n} background ${n === 1 ? 'task' : 'tasks'}`,
@@ -119,9 +122,15 @@ const EN: Messages = {
     context: 'context',
     spend: 'spend',
     resetsIn: t => `resets in ${t}`,
-    minutes: m => `${m} min`,
-    days: (d, h) => `${d} d ${h} h`,
+    minutes: m => `${m}m`,
+    days: (d, h) => `${d}d ${h}h`,
     compact: 'Compact now',
+    /** The short muted link after the context meter. */
+    compactLink: 'compact',
+    /** "142k / 200k tokens": the word after the two sizes. */
+    tokens: 'tokens',
+    /** Tooltip of a rate-limit window: when it resets ("Resets Sat 14:00"). */
+    resetAt: w => `Resets ${w}`,
   },
   describe: {
     phasebar: 'Hides or shows the progress bar.',
@@ -141,9 +150,9 @@ const TR: Messages = {
   markAlt: { done: 'bitti', active: 'çalışıyor', pending: 'bekliyor', error: 'hata', stopped: 'durduruldu' },
   addedAlt: 'revizyonda eklendi',
   removedInRevision: 'revizyonda çıkarıldı',
-  seconds: s => `${s} sn`,
-  minutesSeconds: (m, s) => `${m} dk ${s} sn`,
-  hoursMinutes: (h, m) => `${h} sa ${m} dk`,
+  seconds: s => `${s}sn`,
+  minutesSeconds: (m, s) => `${m}dk ${s}sn`,
+  hoursMinutes: (h, m) => `${h}sa ${m}dk`,
   steps: n => `${n} adım`,
   agents: n => `${n} ajan`,
   background: n => `${n} arka plan görevi`,
@@ -161,9 +170,15 @@ const TR: Messages = {
     context: 'bağlam',
     spend: 'harcama',
     resetsIn: t => `${t} sonra sıfırlanır`,
-    minutes: m => `${m} dk`,
-    days: (d, h) => `${d} g ${h} sa`,
+    minutes: m => `${m}dk`,
+    days: (d, h) => `${d}g ${h}sa`,
     compact: 'Şimdi sıkıştır',
+    /** The short muted link after the context meter. */
+    compactLink: 'sıkıştır',
+    /** "142k / 200k tokens": the word after the two sizes. */
+    tokens: 'token',
+    /** Tooltip of a rate-limit window: when it resets ("Resets Sat 14:00"). */
+    resetAt: w => `Sıfırlanma: ${w}`,
   },
   describe: {
     phasebar: 'İlerleme çubuğunu gizler veya gösterir.',
@@ -183,9 +198,9 @@ const ES: Messages = {
   markAlt: { done: 'hecho', active: 'en curso', pending: 'pendiente', error: 'error', stopped: 'detenido' },
   addedAlt: 'añadido en la revisión',
   removedInRevision: 'quitado en la revisión',
-  seconds: s => `${s} s`,
-  minutesSeconds: (m, s) => `${m} min ${s} s`,
-  hoursMinutes: (h, m) => `${h} h ${m} min`,
+  seconds: s => `${s}s`,
+  minutesSeconds: (m, s) => `${m}min ${s}s`,
+  hoursMinutes: (h, m) => `${h}h ${m}min`,
   steps: n => `${n} ${n === 1 ? 'paso' : 'pasos'}`,
   agents: n => `${n} ${n === 1 ? 'agente' : 'agentes'}`,
   background: n => `${n} ${n === 1 ? 'tarea' : 'tareas'} en segundo plano`,
@@ -203,9 +218,15 @@ const ES: Messages = {
     context: 'contexto',
     spend: 'gasto',
     resetsIn: t => `se restablece en ${t}`,
-    minutes: m => `${m} min`,
-    days: (d, h) => `${d} d ${h} h`,
+    minutes: m => `${m}min`,
+    days: (d, h) => `${d}d ${h}h`,
     compact: 'Compactar ahora',
+    /** The short muted link after the context meter. */
+    compactLink: 'compactar',
+    /** "142k / 200k tokens": the word after the two sizes. */
+    tokens: 'tokens',
+    /** Tooltip of a rate-limit window: when it resets ("Resets Sat 14:00"). */
+    resetAt: w => `Se restablece: ${w}`,
   },
   describe: {
     phasebar: 'Oculta o muestra la barra de progreso.',
@@ -245,9 +266,15 @@ const ZH: Messages = {
     context: '上下文',
     spend: '花费',
     resetsIn: t => `${t}后重置`,
-    minutes: m => `${m} 分钟`,
-    days: (d, h) => `${d} 天 ${h} 小时`,
+    minutes: m => `${m}分钟`,
+    days: (d, h) => `${d}天 ${h}小时`,
     compact: '立即压缩',
+    /** The short muted link after the context meter. */
+    compactLink: '压缩',
+    /** "142k / 200k tokens": the word after the two sizes. */
+    tokens: 'tokens',
+    /** Tooltip of a rate-limit window: when it resets ("Resets Sat 14:00"). */
+    resetAt: w => `重置时间：${w}`,
   },
   describe: {
     phasebar: '隐藏或显示进度条。',
@@ -287,9 +314,15 @@ const JA: Messages = {
     context: 'コンテキスト',
     spend: '支出',
     resetsIn: t => `${t}後にリセット`,
-    minutes: m => `${m} 分`,
-    days: (d, h) => `${d} 日 ${h} 時間`,
+    minutes: m => `${m}分`,
+    days: (d, h) => `${d}日 ${h}時間`,
     compact: '今すぐ圧縮',
+    /** The short muted link after the context meter. */
+    compactLink: '圧縮',
+    /** "142k / 200k tokens": the word after the two sizes. */
+    tokens: 'トークン',
+    /** Tooltip of a rate-limit window: when it resets ("Resets Sat 14:00"). */
+    resetAt: w => `リセット: ${w}`,
   },
   describe: {
     phasebar: '進捗バーを非表示または表示します。',
@@ -309,9 +342,9 @@ const DE: Messages = {
   markAlt: { done: 'fertig', active: 'läuft', pending: 'ausstehend', error: 'Fehler', stopped: 'gestoppt' },
   addedAlt: 'in der Überarbeitung hinzugefügt',
   removedInRevision: 'in der Überarbeitung entfernt',
-  seconds: s => `${s} Sek.`,
-  minutesSeconds: (m, s) => `${m} Min. ${s} Sek.`,
-  hoursMinutes: (h, m) => `${h} Std. ${m} Min.`,
+  seconds: s => `${s}Sek.`,
+  minutesSeconds: (m, s) => `${m}Min. ${s}Sek.`,
+  hoursMinutes: (h, m) => `${h}Std. ${m}Min.`,
   steps: n => `${n} ${n === 1 ? 'Schritt' : 'Schritte'}`,
   agents: n => `${n} ${n === 1 ? 'Agent' : 'Agenten'}`,
   background: n => `${n} ${n === 1 ? 'Hintergrundaufgabe' : 'Hintergrundaufgaben'}`,
@@ -329,9 +362,15 @@ const DE: Messages = {
     context: 'Kontext',
     spend: 'Ausgaben',
     resetsIn: t => `Zurücksetzung in ${t}`,
-    minutes: m => `${m} Min.`,
-    days: (d, h) => `${d} T ${h} Std.`,
+    minutes: m => `${m}Min.`,
+    days: (d, h) => `${d}T ${h}Std.`,
     compact: 'Jetzt komprimieren',
+    /** The short muted link after the context meter. */
+    compactLink: 'komprimieren',
+    /** "142k / 200k tokens": the word after the two sizes. */
+    tokens: 'Tokens',
+    /** Tooltip of a rate-limit window: when it resets ("Resets Sat 14:00"). */
+    resetAt: w => `Zurückgesetzt: ${w}`,
   },
   describe: {
     phasebar: 'Blendet die Fortschrittsleiste aus oder ein.',
@@ -351,9 +390,9 @@ const RU: Messages = {
   markAlt: { done: 'готово', active: 'выполняется', pending: 'ожидает', error: 'ошибка', stopped: 'остановлено' },
   addedAlt: 'добавлено при пересмотре',
   removedInRevision: 'убрано при пересмотре',
-  seconds: s => `${s} с`,
-  minutesSeconds: (m, s) => `${m} мин ${s} с`,
-  hoursMinutes: (h, m) => `${h} ч ${m} мин`,
+  seconds: s => `${s}с`,
+  minutesSeconds: (m, s) => `${m}мин ${s}с`,
+  hoursMinutes: (h, m) => `${h}ч ${m}мин`,
   steps: n => `${n} ${ru(n, 'шаг', 'шага', 'шагов')}`,
   agents: n => `${n} ${ru(n, 'агент', 'агента', 'агентов')}`,
   background: n => `${n} ${ru(n, 'фоновая задача', 'фоновые задачи', 'фоновых задач')}`,
@@ -371,9 +410,15 @@ const RU: Messages = {
     context: 'контекст',
     spend: 'расходы',
     resetsIn: t => `сброс через ${t}`,
-    minutes: m => `${m} мин`,
-    days: (d, h) => `${d} д ${h} ч`,
+    minutes: m => `${m}мин`,
+    days: (d, h) => `${d}д ${h}ч`,
     compact: 'Сжать сейчас',
+    /** The short muted link after the context meter. */
+    compactLink: 'сжать',
+    /** "142k / 200k tokens": the word after the two sizes. */
+    tokens: 'токенов',
+    /** Tooltip of a rate-limit window: when it resets ("Resets Sat 14:00"). */
+    resetAt: w => `Сброс: ${w}`,
   },
   describe: {
     phasebar: 'Скрывает или показывает индикатор прогресса.',
@@ -393,9 +438,9 @@ const FR: Messages = {
   markAlt: { done: 'terminé', active: 'en cours', pending: 'en attente', error: 'erreur', stopped: 'arrêté' },
   addedAlt: 'ajoutée à la révision',
   removedInRevision: 'retirée à la révision',
-  seconds: s => `${s} s`,
-  minutesSeconds: (m, s) => `${m} min ${s} s`,
-  hoursMinutes: (h, m) => `${h} h ${m} min`,
+  seconds: s => `${s}s`,
+  minutesSeconds: (m, s) => `${m}min ${s}s`,
+  hoursMinutes: (h, m) => `${h}h ${m}min`,
   steps: n => `${n} ${n < 2 ? 'étape' : 'étapes'}`,
   agents: n => `${n} ${n < 2 ? 'agent' : 'agents'}`,
   background: n => `${n} ${n < 2 ? 'tâche' : 'tâches'} en arrière-plan`,
@@ -413,9 +458,15 @@ const FR: Messages = {
     context: 'contexte',
     spend: 'dépenses',
     resetsIn: t => `réinitialisation dans ${t}`,
-    minutes: m => `${m} min`,
-    days: (d, h) => `${d} j ${h} h`,
+    minutes: m => `${m}min`,
+    days: (d, h) => `${d}j ${h}h`,
     compact: 'Compacter maintenant',
+    /** The short muted link after the context meter. */
+    compactLink: 'compacter',
+    /** "142k / 200k tokens": the word after the two sizes. */
+    tokens: 'tokens',
+    /** Tooltip of a rate-limit window: when it resets ("Resets Sat 14:00"). */
+    resetAt: w => `Réinitialisation : ${w}`,
   },
   describe: {
     phasebar: 'Masque ou affiche la barre de progression.',
@@ -435,9 +486,9 @@ const PT: Messages = {
   markAlt: { done: 'concluído', active: 'em andamento', pending: 'pendente', error: 'erro', stopped: 'parado' },
   addedAlt: 'adicionada na revisão',
   removedInRevision: 'removida na revisão',
-  seconds: s => `${s} s`,
-  minutesSeconds: (m, s) => `${m} min ${s} s`,
-  hoursMinutes: (h, m) => `${h} h ${m} min`,
+  seconds: s => `${s}s`,
+  minutesSeconds: (m, s) => `${m}min ${s}s`,
+  hoursMinutes: (h, m) => `${h}h ${m}min`,
   steps: n => `${n} ${n === 1 ? 'etapa' : 'etapas'}`,
   agents: n => `${n} ${n === 1 ? 'agente' : 'agentes'}`,
   background: n => `${n} ${n === 1 ? 'tarefa' : 'tarefas'} em segundo plano`,
@@ -455,9 +506,15 @@ const PT: Messages = {
     context: 'contexto',
     spend: 'gasto',
     resetsIn: t => `reinicia em ${t}`,
-    minutes: m => `${m} min`,
-    days: (d, h) => `${d} d ${h} h`,
+    minutes: m => `${m}min`,
+    days: (d, h) => `${d}d ${h}h`,
     compact: 'Compactar agora',
+    /** The short muted link after the context meter. */
+    compactLink: 'compactar',
+    /** "142k / 200k tokens": the word after the two sizes. */
+    tokens: 'tokens',
+    /** Tooltip of a rate-limit window: when it resets ("Resets Sat 14:00"). */
+    resetAt: w => `Redefinição: ${w}`,
   },
   describe: {
     phasebar: 'Oculta ou mostra a barra de progresso.',
@@ -500,6 +557,12 @@ const KO: Messages = {
     minutes: m => `${m}분`,
     days: (d, h) => `${d}일 ${h}시간`,
     compact: '지금 압축',
+    /** The short muted link after the context meter. */
+    compactLink: '압축',
+    /** "142k / 200k tokens": the word after the two sizes. */
+    tokens: '토큰',
+    /** Tooltip of a rate-limit window: when it resets ("Resets Sat 14:00"). */
+    resetAt: w => `초기화: ${w}`,
   },
   describe: {
     phasebar: '진행 막대를 숨기거나 표시합니다.',
@@ -529,7 +592,7 @@ export function worstWord(lang: Lang): string {
   return words.reduce((widest, word) => (displayWidth(word) > displayWidth(widest) ? word : widest))
 }
 
-/** The longest elapsed text a row reserves room for ("00 min 00 s"). */
+/** The longest elapsed text a row reserves room for ("00min 00s"). */
 export function worstElapsed(lang: Lang): string {
   return MESSAGES[lang].minutesSeconds('00', '00')
 }
@@ -545,3 +608,6 @@ export function displayWidth(text: string): number {
 
   return width
 }
+
+/** The locale tag each language's clock text is written in. */
+export const LOCALE: Record<Lang, string> = { en: 'en-US', tr: 'tr-TR', es: 'es-ES', zh: 'zh-CN', ja: 'ja-JP', de: 'de-DE', ru: 'ru-RU', fr: 'fr-FR', pt: 'pt-PT', ko: 'ko-KR' }

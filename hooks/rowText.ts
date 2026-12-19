@@ -3,7 +3,7 @@ import { agentsPart, isAgentStrip, counterText, statusParts, statusText } from '
 import { barBoxWidth } from './barSvg'
 import { activeStep, progress, waitingOnAgents, withAgentSegments } from './engine'
 import { mainModelOf, runningAgentsText, runningCountText } from './expandedData'
-import { clean, formatDuration, shortTitle } from './format'
+import { clean, formatDuration } from './format'
 import { displayWidth, MESSAGES, worstElapsed, worstWord } from './i18n'
 import type { Lang } from './i18n'
 
@@ -53,14 +53,14 @@ export function mainWorking(activity: string | null, agents: AgentRow[], lang: L
  * when nothing is known (idle, or an agent without a description).
  */
 export function rowTitle(task: Task, agents: AgentRow[], lang: Lang = 'en', activity: string | null = null): string {
-  if (task.status !== 'noPlan') return shortTitle(task.title)
+  if (task.status !== 'noPlan') return clean(task.title)
   const on = agents.filter(agent => agent.status === 'running')
   const only = on.length === 1 ? on[0] : undefined
   if (only !== undefined && clean(only.description) !== '') return clean(only.description)
   if (on.length > 1) return runningCountText(on, lang)
   if (on.length === 0 && mainWorking(activity, agents, lang)) return clean(activity ?? '')
 
-  return shortTitle(task.title)
+  return clean(task.title)
 }
 
 export type RowParts = {

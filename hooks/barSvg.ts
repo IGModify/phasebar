@@ -72,7 +72,7 @@ export const PALETTES: Record<'light' | 'dark', Palette> = {
     secondary: '#6E7480',
     accent: '#2F6FEB',
     on: '#FFFFFF',
-    amber: '#D98200',
+    amber: '#AA6600',
     red: '#D92D20',
     green: '#1F9D55',
     gray: '#9AA0A8',
@@ -90,7 +90,7 @@ export const PALETTES: Record<'light' | 'dark', Palette> = {
     green: '#3DD68C',
     gray: '#7B808A',
     darkOrange: '#E8751A',
-    maroon: '#C2273D',
+    maroon: '#DD5A6E',
   },
 }
 

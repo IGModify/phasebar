@@ -5,6 +5,7 @@ import type { AgentRow, EarlyReport, Task } from '../types'
 import { endedTasks, inFlightTasks, startedTask, stoppedTaskId } from './background'
 import type { TaskOutcome } from './background'
 import { loadOverride, parseStored, persist, report, safely, saveOverride, stripText, summaryLine, toolLabel } from './bridge'
+import { ROW_INSET } from './barSvg'
 import { MESSAGES } from './i18n'
 import { checkModelAction, checkModelPlan, dropStalled, progress, reduce } from './engine'
 import type { CoreEvent, CoreState, ListedAgent } from './engine'
@@ -20,6 +21,7 @@ import type { Lang } from './i18n'
 import { terminalRow } from './terminalRow'
 import { EMPTY_USAGE, metersOf, sameUsage, snapOf } from './usage'
 import type { UsageSnap } from './usage'
+import { GAP_HEADER_TO_LIST_PX, GAP_USAGE_TO_HEADER_PX } from './typeScale'
 import { desktopUsage, terminalUsage } from './usageRow'
 
 const taskRef = { plugin: 'phasebar', key: 'task' } as const
@@ -839,7 +841,7 @@ export const register: Register = (on, options) => {
 
     // One row per plugin: the meters are its first child, directly above the progress row.
     return (
-      <Box key="phasebar-row" flexDirection="column" gap={e.surface === 'desktop' ? 'xs' : 0}>
+      <Box key="phasebar-row" flexDirection="column" gap={e.surface === 'desktop' ? GAP_USAGE_TO_HEADER_PX / PX_PER_CELL : 0}>
         {meters}
         {row}
       </Box>
@@ -892,7 +894,10 @@ async function usageElement($: EngineInterface, e: RenderInput<'AbovePrompt'>): 
         $.clock.after(1, () => runCompact($))
       })
     }
-    const opts = { lang: settings.lang, snap, meters, canCompact, onCompact }
+    // The row's room: the desktop's px as the progress row counts them (no lower bound: a narrow band never overlaps), the terminal's cells.
+    const columns = e.props.bodyColumns
+    const width = e.surface === 'desktop' ? (columns > 0 ? Math.min(columns * PX_PER_CELL, 960) : DEFAULT_ROW_WIDTH) - 2 * ROW_INSET * PX_PER_CELL : columns > 0 ? columns : DEFAULT_COLUMNS
+    const opts = { lang: settings.lang, snap, meters, canCompact, onCompact, width, motion: settings.shimmer }
     if (e.surface === 'desktop') return desktopUsage($.ui.resolve(e), opts)
 
     return terminalUsage($.ui.resolve(e), opts)
@@ -1011,7 +1016,7 @@ async function desktopRow(
   // The list is flush with the row (no card border or padding): its status marks and titles start where the row's dot
   // and title start (same 12 px mark, same gap), so one column of dots and one column of titles runs down the block.
   return (
-    <Box key="progress-block" flexDirection="column" gap="sm">
+    <Box key="progress-block" flexDirection="column" gap={GAP_HEADER_TO_LIST_PX / PX_PER_CELL}>
       {compact}
       {expandedView(el, task, core.agents, { now, theme: 'auto', lang: settings.lang })}
     </Box>

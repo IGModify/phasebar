@@ -312,7 +312,7 @@ function settle(current: Task, agents: AgentRow[], at: number): Task {
 function newTask(plan: ParsedPlan, at: number): Task {
   return {
     id: `task-${at}`,
-    title: plan.title,
+    title: plan.fullTitle,
     phases: plan.phases.map((phase, p) => ({
       title: phase.title,
       steps: phase.steps.map((step, s): Step => ({ id: step.id !== '' ? step.id : `p${p}s${s}`, title: step.title, status: 'pending' })),
@@ -449,7 +449,7 @@ function onTaskList(state: CoreState, event: Extract<CoreEvent, { type: 'taskLis
   let next: { task: Task; agents: AgentRow[] }
   if (task !== null && task.status !== 'done' && sharesTitle(task, plan)) {
     const revised = revise(task, state.agents, plan, event.at)
-    next = { task: { ...revised.task, title: plan.title }, agents: revised.agents }
+    next = { task: { ...revised.task, title: plan.fullTitle }, agents: revised.agents }
   } else {
     next = { task: newTask(plan, event.at), agents: [] }
   }

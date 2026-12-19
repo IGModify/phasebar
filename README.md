@@ -11,7 +11,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-2F6FEB?style=flat-square)](LICENSE)
 [![Claude Code mod](https://img.shields.io/badge/Claude%20Code-mod-555?style=flat-square)](#install)
-[![Version 0.5.0](https://img.shields.io/badge/version-0.5.0-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
+[![Version 0.5.1](https://img.shields.io/badge/version-0.5.1-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
 
 </div>
 
@@ -66,14 +66,16 @@ Press the chevron on the row to open the phase list. Only the active phase lists
 
 ## Usage meters
 
-A row directly above the progress bar draws up to three meters side by side: `context`, `5h` and `7d`. Each one is a flat 3 px track (the same height, radius and track colour as the bar's segments, 72 px wide) filled to the percent, followed by `NN% label`; the plan windows add the time left to their reset in muted text. The terminal draws `━` cells in your theme's colours. A meter shows only when the host reports it (the plan windows only on a subscription).
+A row directly above the progress bar draws up to three meters side by side: `context`, `5h` and `7d`. Each one sits in a fixed-width column of the same size (a flat 3 px track, the same height, radius and track colour as the bar's segments, 48 px wide; then `NN%` in tabular figures, the label and, for the plan windows, the time left to the reset in smaller muted text), so the row never shifts when a number changes. The percent text and the progress row share one type scale (a body size for values, a smaller muted size for labels and times) and one compact duration format: `6d 20h`, `3h 3m` in English, `6g 20sa`, `3sa 3dk` in Turkish. The fill glides to a new percent over 300 ms (off under reduced motion). The terminal draws `━` cells in your theme's colours. A meter shows only when the host reports it (the plan windows only on a subscription).
+
+When the row is short, parts go in this order, and nothing ever overlaps: the reset times first, then the labels (the track and `NN%` stay), then the percents (the track stays). Hover a meter for detail: the context shows `142k / 200k tokens`, a plan window shows when it resets in your language (for example `Sıfırlanma: Cmt 14:00`). The progress bar's steps keep their own tooltips.
 
 | Meter | Blue | Orange | Dark orange | Red | Maroon |
 | --- | --- | --- | --- | --- | --- |
 | `5h`, `7d` | below 70 | 70 to 89 | | 90 to 99 | 100 |
 | `context` | below 40 | 40 to 69 | 70 to 99 | 100 | |
 
-A meter outside its blue range also colours its `NN% label` text like its track (the reset time stays muted). From 70 % context a `Compact now` button sits at the end of the same row, a bordered button on the desktop and `[ Compact now ]` in the terminal (shown between turns; it runs the same compaction as `/compact`). The texts are in all 10 languages. When the meters are on, phasebar leaves the skins mod's own usage row out of the prompt band so the same figures do not show twice; nothing else of skins is touched, and with the `usageMeters` option off phasebar draws nothing and hides nothing.
+A meter outside its blue range also colours its `NN% label` text like its track (the reset time stays muted). From 70 % context a small muted link (`compact`, `sıkıştır`, ... in your language) sits right after the context meter's text, with no border or fill (shown between turns, and kept as long as the context meter is there; it runs the same compaction as `/compact`). The texts are in all 10 languages. When the meters are on, phasebar leaves the skins mod's own usage row out of the prompt band so the same figures do not show twice; nothing else of skins is touched, and with the `usageMeters` option off phasebar draws nothing and hides nothing.
 
 ## Motion
 
@@ -133,7 +135,7 @@ In the desktop app, where `/plugin` does not run: click + next to the prompt box
 | `reporting` | off | Layer 2: lets the model report its own plan and steps through the `progress` tool. |
 | `shimmer` | on | Calm opacity pulse on the active segment. Stays off under reduced motion. |
 | `showAgents` | on | Shows subagent rows, agent info on step rows, and the agent count. |
-| `usageMeters` | on | Usage meters (context, 5h, 7d) in a row above the progress bar, with the context warning and `Compact now`. Also hides the skins mod's usage row. Off draws nothing and hides nothing. |
+| `usageMeters` | on | Usage meters (context, 5h, 7d) in a row above the progress bar, with a `compact` link from 70 % context. Also hides the skins mod's usage row. Off draws nothing and hides nothing. |
 | `hideTaskCard` | on | Hides the host's own task-list rows in the transcript (`update_plan`, `TodoWrite`, `TaskCreate`, `TaskUpdate`), since the bar shows the same progress. Errored calls and the expanded view (ctrl+o) still show them. |
 | `doneSeconds` | 60 | Seconds a finished bar stays visible (0 to 86400). 0 keeps it until the next message. |
 
