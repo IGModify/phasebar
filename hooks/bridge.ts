@@ -3,7 +3,7 @@ import type { EngineInterface } from 'claude-code'
 import type { AgentRow, Task } from '../types'
 import { activeStep, nextOpenStep, progress } from './engine'
 import type { CoreState } from './engine'
-import { runningAgentsText } from './expandedData'
+import { runningAgentsText, runningCountText } from './expandedData'
 import { MESSAGES } from './i18n'
 import type { Lang } from './i18n'
 import type { TaskItem, TaskListState } from './taskList'
@@ -178,14 +178,14 @@ export function agentsPart(agents: AgentRow[], lang: Lang = 'en'): string {
   const withTool = running.find(agent => agent.currentTool !== undefined)
   const tool = withTool?.currentTool !== undefined ? ` (${withTool.currentTool})` : ''
 
-  return `${MESSAGES[lang].agents(running.length)}${tool}`
+  return `${runningCountText(running, lang)}${tool}`
 }
 
 /** The strip text of the running agents: model/tool line, else just their count; empty when none run. */
 function agentStripText(agents: AgentRow[], lang: Lang): string {
-  const count = agents.filter(agent => agent.status === 'running').length
+  const running = agents.filter(agent => agent.status === 'running')
 
-  return count === 0 ? '' : runningAgentsText(agents, lang) || MESSAGES[lang].agents(count)
+  return running.length === 0 ? '' : runningAgentsText(agents, lang) || runningCountText(running, lang)
 }
 
 /**
@@ -194,10 +194,10 @@ function agentStripText(agents: AgentRow[], lang: Lang): string {
  */
 export function stripText(core: CoreState, showAgents: boolean, lang: Lang = 'en'): string | null {
   if (core.activity !== null) return core.activity
-  const count = core.agents.filter(agent => agent.status === 'running').length
-  if (count === 0) return null
+  const running = core.agents.filter(agent => agent.status === 'running')
+  if (running.length === 0) return null
 
-  return showAgents ? agentStripText(core.agents, lang) : MESSAGES[lang].agents(count)
+  return showAgents ? agentStripText(core.agents, lang) : runningCountText(running, lang)
 }
 
 /** True when the strip text came from the running agents, so the "N agents" suffix would only repeat it. */

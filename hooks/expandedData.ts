@@ -96,13 +96,23 @@ function stepMark(step: Step): MarkKind {
   return step.status
 }
 
+/** "2 agents", "2 background tasks" or "1 agent · 2 background tasks": how many of the running rows are subagents and how many background tasks. */
+export function runningCountText(on: AgentRow[], lang: Lang): string {
+  const tasks = on.filter(agent => agent.taskKind !== undefined).length
+  const words = MESSAGES[lang]
+  if (tasks === 0) return words.agents(on.length)
+  if (tasks === on.length) return words.background(tasks)
+
+  return `${words.agents(on.length - tasks)} · ${words.background(tasks)}`
+}
+
 /** Running agents of a list as one line: "sonnet · Edit a.ts" for one, "2 agents · Edit a.ts" for several; empty when none run. */
 export function runningAgentsText(agents: AgentRow[], lang: Lang): string {
   const on = agents.filter(agent => agent.status === 'running').sort((x, y) => y.startedAt - x.startedAt)
   const newest = on[0]
   if (newest === undefined) return ''
   const tool = newest.currentTool === undefined ? '' : clean(newest.currentTool)
-  const lead = on.length > 1 ? MESSAGES[lang].agents(on.length) : newest.model === undefined ? '' : shortModel(newest.model)
+  const lead = on.length > 1 ? runningCountText(on, lang) : newest.model === undefined ? '' : shortModel(newest.model)
 
   return [lead, tool].filter(part => part !== '').join(' · ')
 }
@@ -196,7 +206,7 @@ function agentLine(agent: AgentRow, now: number, lang: Lang): AgentLine {
     title: clean(agent.description),
     model: agent.model === undefined ? '' : shortModel(agent.model),
     tool,
-    info: [agent.model === undefined ? '' : shortModel(agent.model), tool].filter(part => part !== '').join(' · '),
+    info: agent.taskKind === undefined ? [agent.model === undefined ? '' : shortModel(agent.model), tool].filter(part => part !== '').join(' · ') : MESSAGES[lang].taskKinds[agent.taskKind],
     duration: formatDuration((agent.endedAt ?? now) - agent.startedAt, lang),
     finished: !running,
   }

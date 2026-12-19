@@ -2,7 +2,7 @@ import type { AgentRow, Task } from '../types'
 import { agentsPart, isAgentStrip, counterText, statusParts, statusText } from './bridge'
 import { barBoxWidth } from './barSvg'
 import { activeStep, progress, waitingOnAgents, withAgentSegments } from './engine'
-import { runningAgentsText } from './expandedData'
+import { runningAgentsText, runningCountText } from './expandedData'
 import { clean, formatDuration, shortTitle } from './format'
 import { displayWidth, MESSAGES, worstElapsed, worstWord } from './i18n'
 import type { Lang } from './i18n'
@@ -57,7 +57,7 @@ export function rowTitle(task: Task, agents: AgentRow[], lang: Lang = 'en', acti
   const on = agents.filter(agent => agent.status === 'running')
   const only = on.length === 1 ? on[0] : undefined
   if (only !== undefined && clean(only.description) !== '') return clean(only.description)
-  if (on.length > 1) return MESSAGES[lang].agents(on.length)
+  if (on.length > 1) return runningCountText(on, lang)
   if (on.length === 0 && mainWorking(activity, agents, lang)) return clean(activity ?? '')
 
   return shortTitle(task.title)

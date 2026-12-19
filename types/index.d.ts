@@ -63,6 +63,8 @@ export type AgentRow = {
   agentId: string
   description: string
   subagentType: string
+  /** Set on a background task row (a shell command or a Monitor), which is not a subagent; `subagentType` then holds the same word. */
+  taskKind?: 'shell' | 'monitor'
   model?: string
   stepId?: string
   currentTool?: string

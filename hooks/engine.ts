@@ -27,6 +27,13 @@ export type ListedAgent = {
   startedAt: number
 }
 
+/** One running background task (shell command or Monitor) as the engine's own list of in-flight work shows it. */
+export type ListedTask = {
+  id: string
+  kind: 'shell' | 'monitor'
+  description: string
+}
+
 const EARLY_REPORT_CAP = 20
 /** Finished agent rows kept that belong to no step (agents of a session without a task); the oldest go first. */
 const UNBOUND_FINISHED_CAP = 20
@@ -44,7 +51,8 @@ export type CoreEvent =
   | { type: 'plan'; plan: ParsedPlan; at: number }
   /** The task list changed; `null` = it is gone. `fallbackTitle` names a list that has no title (the localized "Tasks"). */
   | { type: 'taskList'; list: TaskListState | null; fallbackTitle?: string; at: number }
-  | { type: 'spawn'; agentId: string; description: string; subagentType: string; model?: string; at: number }
+  /** `taskKind`: a background task (shell command, Monitor) joins the rows like an agent; its id is the task id. */
+  | { type: 'spawn'; agentId: string; description: string; subagentType: string; taskKind?: 'shell' | 'monitor'; model?: string; at: number }
   | { type: 'report'; agentId: string; status: 'completed' | 'failed' | 'stopped'; at: number }
   /** `own`: a call of the task list's own tools (or the Agent tool): not new work, so it leaves a done task alone. */
   | { type: 'tool'; agentId?: string; label: string; own?: boolean; at: number }
@@ -55,6 +63,8 @@ export type CoreEvent =
   /** `listed`: the engine's own agent list; a running one the state lacks is added, a running row it shows ended is settled by it. */
   | { type: 'restore'; at: number; alive: string[]; resumed: boolean; listed?: ListedAgent[] }
   | { type: 'clear'; at: number }
+  /** The engine's list of tasks still in flight at a turn's end: a running one the state lacks is added, a running row it no longer lists is settled as stopped. */
+  | { type: 'bgTasks'; tasks: ListedTask[]; at: number }
   | { type: 'modelStep'; action: ModelAction; at: number }
   | { type: 'modelPlan'; plan: ParsedPlan; at: number }
 
@@ -198,7 +208,15 @@ function allDone(task: Task): boolean {
  * No new timeout: a stuck agent is caught by the existing stall logic (tick), as for any open step.
  */
 export function waitingOnAgents(task: Task | null, agents: AgentRow[]): boolean {
-  return task !== null && task.status !== 'done' && allDone(task) && agents.some(agent => agent.status === 'running')
+  return task !== null && task.status !== 'done' && allDone(task) && runsAgent(agents)
+}
+
+/**
+ * True while a subagent runs. A background task (shell command, Monitor) is not one: it may run for the whole session
+ * (a dev server), so it never holds a finished task open or takes the turn from the person; its row and segment stay.
+ */
+export function runsAgent(agents: AgentRow[]): boolean {
+  return agents.some(agent => agent.status === 'running' && agent.taskKind === undefined)
 }
 
 const AGENT_STEP_STATUS: Record<AgentRow['status'], StepStatus> = { running: 'active', completed: 'done', failed: 'error', stopped: 'pending' }
@@ -256,14 +274,14 @@ function withoutOverlay(task: Task, key: 'awaiting' | 'turnEnd' | 'stalled'): Ta
 function settle(current: Task, agents: AgentRow[], at: number): Task {
   let task = current
   if (task.status === 'done') {
-    if (!agents.some(agent => agent.status === 'running')) return task
+    if (!runsAgent(agents)) return task
     // Reopen: an agent runs while the task shows done (spawned after the finish, or a stored/resumed done task).
     // Steps stay done, so the row shows the waiting state; the last report settles it to done again with a new endedAt.
     const { endedAt: _ended, ...open } = task
     void _ended
     task = { ...open, status: 'running' }
   }
-  if (allDone(task) && !agents.some(agent => agent.status === 'running')) {
+  if (allDone(task) && !runsAgent(agents)) {
     return { ...withoutOverlay(withoutOverlay(withoutOverlay(task, 'awaiting'), 'turnEnd'), 'stalled'), status: 'done', endedAt: at }
   }
   const hasError = allSteps(task).some(
@@ -272,7 +290,7 @@ function settle(current: Task, agents: AgentRow[], at: number): Task {
   let status: TaskStatus = 'running'
   if (task.awaiting === true) status = 'awaitingInput'
   else if (hasError) status = 'error'
-  else if (task.turnEnd === 'paused' || (task.turnEnd === 'yourTurn' && !agents.some(agent => agent.status === 'running'))) status = task.turnEnd
+  else if (task.turnEnd === 'paused' || (task.turnEnd === 'yourTurn' && !runsAgent(agents))) status = task.turnEnd
   else if (task.stalled === true) status = 'stalled'
 
   return status === task.status ? task : { ...task, status }
@@ -440,7 +458,7 @@ function onPlan(state: CoreState, event: Extract<CoreEvent, { type: 'plan' }>): 
 
 type Claim = { step: Step; mode: 'title' | 'order' | 'active' }
 
-function pickStep(task: Task, description: string): Claim | null {
+function pickStep(task: Task, description: string, byOrder = true): Claim | null {
   const steps = allSteps(task)
   // A step is open for a new attempt when pending or errored.
   const open = steps.filter(step => step.status === 'pending' || step.status === 'error')
@@ -461,7 +479,7 @@ function pickStep(task: Task, description: string): Claim | null {
   }
   // Order fallback is only allowed while no agent in this task has matched by title, and never for a
   // task-list task: there the main model drives step status itself, so a helper agent must not claim a step.
-  if (task.matchMode !== 'title') {
+  if (byOrder && task.matchMode !== 'title') {
     const first = open[0]
     if (first) return { step: first, mode: 'order' }
   }
@@ -510,12 +528,13 @@ function onResume(state: CoreState, row: AgentRow, event: Extract<CoreEvent, { t
 
 function onSpawn(state: CoreState, event: Extract<CoreEvent, { type: 'spawn' }>): CoreState {
   const known = state.agents.find(agent => agent.agentId === event.agentId)
-  if (known !== undefined) return known.status === 'running' ? state : onResume(state, known, event)
+  if (known !== undefined) return known.status === 'running' || event.taskKind !== undefined ? state : onResume(state, known, event)
 
   let task = state.task
   let stepId: string | undefined
   if (task !== null && task.status !== 'done') {
-    const claim = pickStep(task, event.description)
+    // A background task never claims a plan step by order (it is no step's worker); a title match or the list's active step binds it.
+    const claim = pickStep(task, event.description, event.taskKind === undefined)
     if (claim) {
       stepId = claim.step.id
       const attempt: Attempt = { agentId: event.agentId, startedAt: event.at, status: 'running' }
@@ -544,6 +563,7 @@ function onSpawn(state: CoreState, event: Extract<CoreEvent, { type: 'spawn' }>)
     startedAt: event.at,
     status: 'running',
   }
+  if (event.taskKind !== undefined) row.taskKind = event.taskKind
   if (event.model !== undefined) row.model = event.model
   if (stepId !== undefined) row.stepId = stepId
 
@@ -569,13 +589,15 @@ function onReport(state: CoreState, event: Extract<CoreEvent, { type: 'report' }
 
     return { ...state, earlyReports }
   }
-  if (row.status !== 'running') return state
+  // A task row a list check settled as stopped (it was no longer listed) takes the real outcome when its notification arrives.
+  const lateOutcome = row.taskKind !== undefined && row.status === 'stopped' && event.status !== 'stopped'
+  if (row.status !== 'running' && !lateOutcome) return state
 
   const agents = state.agents.map(agent =>
     agent.agentId === event.agentId ? { ...withoutTool(agent), status: event.status, endedAt: event.at } : agent,
   )
   let task = state.task
-  if (task !== null && row.stepId !== undefined) {
+  if (task !== null && row.stepId !== undefined && row.status === 'running') {
     const stepId = row.stepId
     task = mapSteps(task, step => {
       if (step.id !== stepId) return step
@@ -583,7 +605,8 @@ function onReport(state: CoreState, event: Extract<CoreEvent, { type: 'report' }
         a.agentId === event.agentId && a.status === 'running' ? { ...a, status: event.status, endedAt: event.at } : a,
       )
       const updated: Step = { ...step, attemptLog }
-      if (step.status === 'done') return updated
+      // A background task ending is not its step's outcome: the step keeps what the model reports (only the attempt closes).
+      if (step.status === 'done' || row.taskKind !== undefined) return updated
       if (event.status === 'completed') return { ...updated, status: 'done', endedAt: event.at }
       // A failed attempt only errors the step when no other attempt is still running.
       const otherRunning = attemptLog.some(a => a.status === 'running')
@@ -715,7 +738,7 @@ function onTool(state: CoreState, event: Extract<CoreEvent, { type: 'tool' }>): 
   if (event.agentId === undefined) {
     // New work in the main session while a finished task is on screen: the old green bar leaves, the strip shows the work.
     // A running agent keeps the finished task reopened (settle), so only an idle done task goes.
-    if (state.task?.status === 'done' && event.own !== true && !state.agents.some(agent => agent.status === 'running')) return { ...dropTask(state), activity: event.label }
+    if (state.task?.status === 'done' && event.own !== true && !runsAgent(state.agents)) return { ...dropTask(state), activity: event.label }
 
     return { ...state, activity: event.label }
   }
@@ -806,9 +829,27 @@ function onRestore(start: CoreState, event: Extract<CoreEvent, { type: 'restore'
   return out
 }
 
+/** The list of tasks in flight, taken at a turn's end (see CoreEvent `bgTasks`). */
+function onBgTasks(start: CoreState, event: Extract<CoreEvent, { type: 'bgTasks' }>): CoreState {
+  const listed = new Set(event.tasks.map(task => task.id))
+  let state = start
+  for (const row of start.agents) {
+    if (row.taskKind !== undefined && row.status === 'running' && !listed.has(row.agentId)) {
+      state = onReport(state, { type: 'report', agentId: row.agentId, status: 'stopped', at: event.at })
+    }
+  }
+  for (const info of event.tasks) {
+    if (state.agents.some(agent => agent.agentId === info.id)) continue
+    state = onSpawn(state, { type: 'spawn', agentId: info.id, description: info.description, subagentType: info.kind, taskKind: info.kind, at: event.at })
+  }
+
+  return state
+}
+
 function restoreRows(state: CoreState, event: Extract<CoreEvent, { type: 'restore' }>): CoreState {
   const alive = new Set(event.alive)
-  const keeps = (agent: AgentRow): boolean => agent.status === 'running' && alive.has(agent.agentId)
+  // The agent list knows no background task: after a hot reload (not a resume) the running ones are still there.
+  const keeps = (agent: AgentRow): boolean => agent.status === 'running' && (alive.has(agent.agentId) || (agent.taskKind !== undefined && !event.resumed))
   const agents = state.agents.map((agent): AgentRow => {
     if (agent.status !== 'running') return agent
     if (keeps(agent)) return agent
@@ -858,6 +899,8 @@ function apply(state: CoreState, event: Exclude<CoreEvent, { type: 'tick' }>): C
       return onAwaitingInput(state, event)
     case 'restore':
       return onRestore(state, event)
+    case 'bgTasks':
+      return onBgTasks(state, event)
     case 'clear':
       return dropTask(state)
     case 'modelStep':

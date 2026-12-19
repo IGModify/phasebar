@@ -2,6 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderElement, RenderInput, Timer } from 'claude-code'
 
 import type { AgentRow, EarlyReport, Task } from '../types'
+import { endedTasks, inFlightTasks, startedTask, stoppedTaskId } from './background'
+import type { TaskOutcome } from './background'
 import { loadOverride, parseStored, persist, report, safely, saveOverride, stripText, summaryLine, toolLabel } from './bridge'
 import { MESSAGES } from './i18n'
 import { checkModelAction, checkModelPlan, progress, reduce } from './engine'
@@ -306,6 +308,18 @@ function applyToList($: EngineInterface, compute: (prev: TaskListState | null) =
   })
 }
 
+/**
+ * Ends a background task row (shell command or Monitor) by its task id: a notification, TaskStop, or a list check.
+ * An id that is no task row of ours (a subagent, which agent.report ends, or a task from before the mod) is left alone.
+ */
+function settleTask($: EngineInterface, id: string, status: TaskOutcome): Promise<void> {
+  return enqueue(async () => {
+    const row = (await readCore($)).agents.find(agent => agent.agentId === id)
+    if (row?.taskKind === undefined) return
+    await dispatchNow($, { type: 'report', agentId: id, status })
+  })
+}
+
 /** The engine's agent list as the reducer takes it: ids it still runs, and this session's subagents (teammates are not tasks of the bar). */
 type AgentListing = { alive: string[]; listed: ListedAgent[] }
 
@@ -429,7 +443,8 @@ async function runProgress($: EngineInterface): Promise<string> {
     if (listing !== null) {
       const known = await readCore($)
       const unknown = listing.listed.some(a => a.state === 'running' && !known.agents.some(row => row.agentId === a.id))
-      const ghosts = known.agents.some(row => row.status === 'running' && !listing.alive.includes(row.agentId))
+      // The agent list holds no background task: those rows are never ghosts of it.
+      const ghosts = known.agents.some(row => row.status === 'running' && row.taskKind === undefined && !listing.alive.includes(row.agentId))
       if (unknown || ghosts || listing.listed.some(a => a.state !== 'running' && known.agents.some(row => row.agentId === a.id && row.status === 'running'))) {
         await dispatchNow($, { type: 'restore', alive: listing.alive, resumed: false, listed: listing.listed })
       }
@@ -602,6 +617,15 @@ export const register: Register = (on, options) => {
         const calls = readTaskCalls(ran.result)
         if (calls.length > 0) await safely($, 'taskList', () => applyToList($, prev => applyTaskCalls(prev, calls)))
       }
+      // A command run in the background (or a Monitor) is a row and a segment like an agent; TaskStop / KillShell ends one.
+      const started = startedTask(tool, e, ran.result)
+      if (started !== null) {
+        await safely($, 'background task', () =>
+          dispatch($, { type: 'spawn', agentId: started.id, description: started.description, subagentType: started.kind, taskKind: started.kind }),
+        )
+      }
+      const stopped = stoppedTaskId(tool, e)
+      if (stopped !== null) await safely($, 'background task', () => settleTask($, stopped, 'stopped'))
     }
 
     return ran
@@ -659,6 +683,30 @@ export const register: Register = (on, options) => {
   on('agent.report', async ($, e, next) => {
     const ran = await next(e)
     await safely($, 'agent.report', () => dispatch($, { type: 'report', agentId: e.agentId, status: e.status }))
+
+    return ran
+  })
+
+  // A background task's end arrives as a notification prompt (origin `task-notification`) naming the task and how it ended.
+  // The prompt itself is never touched: the hook reads it, then passes it on unchanged.
+  on('prompt.submit', async ($, e, next) => {
+    if (e.origin.kind === 'task-notification') {
+      await safely($, 'task notification', async () => {
+        for (const ended of endedTasks(e.text)) await settleTask($, ended.id, ended.outcome)
+      })
+    }
+
+    return next(e)
+  })
+
+  // The Stop hook's input lists the background work still in flight: the one list of tasks the engine gives a mod.
+  // It catches a task whose notification was missed (the mod was off, a restart) and one that started while the mod was off.
+  on('classic.Stop', async ($, e, next) => {
+    const ran = await next(e)
+    await safely($, 'background tasks', async () => {
+      const tasks = inFlightTasks(Reflect.get(e, 'background_tasks'))
+      if (tasks !== null) await dispatch($, { type: 'bgTasks', tasks })
+    })
 
     return ran
   })

@@ -45,6 +45,10 @@ export interface Messages {
   agents: (n: number) => string
   /** "+2 earlier agents". */
   earlierAgents: (n: number) => string
+  /** "2 background tasks": running shell commands and monitors. */
+  background: (n: number) => string
+  /** The detail word of a background task row. */
+  taskKinds: { shell: string; monitor: string }
   /** "Phase 2/3 · 4/8 steps done": phase index and count, steps done and all steps. */
   counter: (phase: number, phases: number, done: number, total: number) => string
   /** Replies of the slash commands. */
@@ -92,6 +96,8 @@ const EN: Messages = {
   hoursMinutes: (h, m) => `${h} h ${m} min`,
   steps: n => `${n} ${n === 1 ? 'step' : 'steps'}`,
   agents: n => `${n} ${n === 1 ? 'agent' : 'agents'}`,
+  background: n => `${n} background ${n === 1 ? 'task' : 'tasks'}`,
+  taskKinds: { shell: 'shell', monitor: 'monitor' },
   earlierAgents: n => `+${n} earlier ${n === 1 ? 'agent' : 'agents'}`,
   counter: (p, c, d, t) => `Phase ${p}/${c} · ${d}/${t} ${t === 1 ? 'step' : 'steps'} done`,
   reply: {
@@ -126,6 +132,8 @@ const TR: Messages = {
   hoursMinutes: (h, m) => `${h} sa ${m} dk`,
   steps: n => `${n} adım`,
   agents: n => `${n} ajan`,
+  background: n => `${n} arka plan görevi`,
+  taskKinds: { shell: 'kabuk', monitor: 'izleyici' },
   earlierAgents: n => `+${n} önceki ajan`,
   counter: (p, c, d, t) => `Aşama ${p}/${c} · ${d}/${t} adım bitti`,
   reply: {
@@ -160,6 +168,8 @@ const ES: Messages = {
   hoursMinutes: (h, m) => `${h} h ${m} min`,
   steps: n => `${n} ${n === 1 ? 'paso' : 'pasos'}`,
   agents: n => `${n} ${n === 1 ? 'agente' : 'agentes'}`,
+  background: n => `${n} ${n === 1 ? 'tarea' : 'tareas'} en segundo plano`,
+  taskKinds: { shell: 'shell', monitor: 'monitor' },
   earlierAgents: n => `+${n} ${n === 1 ? 'agente anterior' : 'agentes anteriores'}`,
   counter: (p, c, d, t) => `Fase ${p}/${c} · ${d}/${t} ${t === 1 ? 'paso hecho' : 'pasos hechos'}`,
   reply: {
@@ -194,6 +204,8 @@ const ZH: Messages = {
   hoursMinutes: (h, m) => `${h}小时${m}分`,
   steps: n => `${n} 步`,
   agents: n => `${n} 个代理`,
+  background: n => `${n} 个后台任务`,
+  taskKinds: { shell: 'shell', monitor: '监视' },
   earlierAgents: n => `+${n} 个更早的代理`,
   counter: (p, c, d, t) => `阶段 ${p}/${c} · 已完成 ${d}/${t} 步`,
   reply: {
@@ -228,6 +240,8 @@ const JA: Messages = {
   hoursMinutes: (h, m) => `${h}時間${m}分`,
   steps: n => `${n} ステップ`,
   agents: n => `${n} エージェント`,
+  background: n => `${n} 件のバックグラウンドタスク`,
+  taskKinds: { shell: 'シェル', monitor: 'モニター' },
   earlierAgents: n => `+${n} 件の過去のエージェント`,
   counter: (p, c, d, t) => `フェーズ ${p}/${c} · ${d}/${t} ステップ完了`,
   reply: {
@@ -262,6 +276,8 @@ const DE: Messages = {
   hoursMinutes: (h, m) => `${h} Std. ${m} Min.`,
   steps: n => `${n} ${n === 1 ? 'Schritt' : 'Schritte'}`,
   agents: n => `${n} ${n === 1 ? 'Agent' : 'Agenten'}`,
+  background: n => `${n} ${n === 1 ? 'Hintergrundaufgabe' : 'Hintergrundaufgaben'}`,
+  taskKinds: { shell: 'Shell', monitor: 'Monitor' },
   earlierAgents: n => `+${n} ${n === 1 ? 'früherer Agent' : 'frühere Agenten'}`,
   counter: (p, c, d, t) => `Phase ${p}/${c} · ${d}/${t} ${t === 1 ? 'Schritt' : 'Schritte'} erledigt`,
   reply: {
@@ -296,6 +312,8 @@ const RU: Messages = {
   hoursMinutes: (h, m) => `${h} ч ${m} мин`,
   steps: n => `${n} ${ru(n, 'шаг', 'шага', 'шагов')}`,
   agents: n => `${n} ${ru(n, 'агент', 'агента', 'агентов')}`,
+  background: n => `${n} ${ru(n, 'фоновая задача', 'фоновые задачи', 'фоновых задач')}`,
+  taskKinds: { shell: 'оболочка', monitor: 'монитор' },
   earlierAgents: n => `+${n} ${ru(n, 'прежний агент', 'прежних агента', 'прежних агентов')}`,
   counter: (p, c, d, t) => `Этап ${p}/${c} · готово ${d}/${t} шагов`,
   reply: {
@@ -330,6 +348,8 @@ const FR: Messages = {
   hoursMinutes: (h, m) => `${h} h ${m} min`,
   steps: n => `${n} ${n < 2 ? 'étape' : 'étapes'}`,
   agents: n => `${n} ${n < 2 ? 'agent' : 'agents'}`,
+  background: n => `${n} ${n < 2 ? 'tâche' : 'tâches'} en arrière-plan`,
+  taskKinds: { shell: 'shell', monitor: 'moniteur' },
   earlierAgents: n => `+${n} ${n < 2 ? 'agent précédent' : 'agents précédents'}`,
   counter: (p, c, d, t) => `Phase ${p}/${c} · ${d}/${t} ${t < 2 ? 'étape terminée' : 'étapes terminées'}`,
   reply: {
@@ -364,6 +384,8 @@ const PT: Messages = {
   hoursMinutes: (h, m) => `${h} h ${m} min`,
   steps: n => `${n} ${n === 1 ? 'etapa' : 'etapas'}`,
   agents: n => `${n} ${n === 1 ? 'agente' : 'agentes'}`,
+  background: n => `${n} ${n === 1 ? 'tarefa' : 'tarefas'} em segundo plano`,
+  taskKinds: { shell: 'shell', monitor: 'monitor' },
   earlierAgents: n => `+${n} ${n === 1 ? 'agente anterior' : 'agentes anteriores'}`,
   counter: (p, c, d, t) => `Fase ${p}/${c} · ${d}/${t} ${t === 1 ? 'etapa concluída' : 'etapas concluídas'}`,
   reply: {
@@ -398,6 +420,8 @@ const KO: Messages = {
   hoursMinutes: (h, m) => `${h}시간 ${m}분`,
   steps: n => `${n}개 작업`,
   agents: n => `에이전트 ${n}개`,
+  background: n => `백그라운드 작업 ${n}개`,
+  taskKinds: { shell: '셸', monitor: '모니터' },
   earlierAgents: n => `+이전 에이전트 ${n}개`,
   counter: (p, c, d, t) => `단계 ${p}/${c} · 작업 ${d}/${t} 완료`,
   reply: {
