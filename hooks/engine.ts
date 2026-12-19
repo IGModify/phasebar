@@ -467,8 +467,48 @@ function pickStep(task: Task, description: string): Claim | null {
   return null
 }
 
+/**
+ * A spawn for an agent id the state already knows whose row ended is a resume (SendMessage to a finished subagent
+ * raises agent.spawn again with the same id): the row runs again with a new startedAt (the header time counts this run),
+ * keeping its description. A step it was bound to goes back to active while the task is open (a real rerun, so the
+ * attempt count follows nextAttempts); a done task is reopened by settle; a step that is gone leaves the row unbound.
+ */
+function onResume(state: CoreState, row: AgentRow, event: Extract<CoreEvent, { type: 'spawn' }>): CoreState {
+  const { endedAt: _ended, ...rest } = withoutTool(row)
+  void _ended
+  const resumed: AgentRow = { ...rest, startedAt: event.at, status: 'running' }
+  if (event.model !== undefined) resumed.model = event.model
+  let task = state.task
+  const stepId = row.stepId
+  if (stepId !== undefined) {
+    const bound = task === null ? undefined : allSteps(task).find(step => step.id === stepId && step.removedInRevision !== true)
+    if (task === null || bound === undefined) {
+      delete resumed.stepId
+    } else if (task.status !== 'done') {
+      const attempt: Attempt = { agentId: event.agentId, startedAt: event.at, status: 'running' }
+      task = mapSteps(task, step => {
+        if (step.id !== stepId) return step
+        const { endedAt: _e, ...open } = step
+        void _e
+
+        return {
+          ...open,
+          status: 'active',
+          agentId: event.agentId,
+          startedAt: step.startedAt ?? event.at,
+          attempts: nextAttempts(step),
+          attemptLog: [...(step.attemptLog ?? []), attempt],
+        }
+      })
+    }
+  }
+
+  return { ...state, task, agents: capUnbound(state.agents.map(agent => (agent.agentId === event.agentId ? resumed : agent))) }
+}
+
 function onSpawn(state: CoreState, event: Extract<CoreEvent, { type: 'spawn' }>): CoreState {
-  if (state.agents.some(agent => agent.agentId === event.agentId)) return state
+  const known = state.agents.find(agent => agent.agentId === event.agentId)
+  if (known !== undefined) return known.status === 'running' ? state : onResume(state, known, event)
 
   let task = state.task
   let stepId: string | undefined
@@ -538,7 +578,7 @@ function onReport(state: CoreState, event: Extract<CoreEvent, { type: 'report' }
     task = mapSteps(task, step => {
       if (step.id !== stepId) return step
       const attemptLog = (step.attemptLog ?? []).map(a =>
-        a.agentId === event.agentId ? { ...a, status: event.status, endedAt: event.at } : a,
+        a.agentId === event.agentId && a.status === 'running' ? { ...a, status: event.status, endedAt: event.at } : a,
       )
       const updated: Step = { ...step, attemptLog }
       if (step.status === 'done') return updated
@@ -746,12 +786,14 @@ function onRestore(start: CoreState, event: Extract<CoreEvent, { type: 'restore'
   let out = restoreRows(state, event)
   for (const info of listed) {
     if (info.state !== 'running') continue
+    // A stored row that ended while the list runs it is a resume: the new run starts now, not at the first start.
+    const ended = out.agents.some(agent => agent.agentId === info.id && agent.status !== 'running')
     out = onSpawn(out, {
       type: 'spawn',
       agentId: info.id,
       description: info.description,
       subagentType: info.subagentType,
-      at: info.startedAt > 0 ? info.startedAt : event.at,
+      at: !ended && info.startedAt > 0 ? info.startedAt : event.at,
     })
   }
 

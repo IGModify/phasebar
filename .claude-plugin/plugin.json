@@ -1,6 +1,6 @@
 {
   "name": "phasebar",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "description": "Phased progress bar above the prompt for task lists, plans and subagents.",
   "author": {
     "name": "IGModify"

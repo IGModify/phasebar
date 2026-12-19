@@ -634,7 +634,8 @@ export const register: Register = (on, options) => {
 
   on('agent.spawn', async ($, e, next) => {
     const ran = await next(e)
-    const agentId = ran.agentId
+    // A resume (SendMessage to a finished subagent) runs under the id it had: it maps onto the existing row.
+    const agentId = e.resume?.agentId ?? ran.agentId
     if (ran.deny === undefined && agentId !== undefined) {
       await safely($, 'agent.spawn', () =>
         dispatch($, {
