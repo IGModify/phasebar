@@ -28,7 +28,10 @@ export type BarOptions = {
   live?: boolean
 }
 
-export const BAR_HEIGHT = 12
+/** The step bar's box height in px: taller than the 3 px track so the pointer finds a segment's tooltip without aiming (the track stays centred, the extra is invisible). */
+export const BAR_HEIGHT = 20
+/** px each segment's invisible hover target reaches past its edges, over the gaps, so no dead strip lies between segments. */
+const HIT_REACH = 3
 /** Cells of inset on each side of every desktop row of the band (8 px a cell: 16 px). */
 export const ROW_INSET = 2
 /** One level of the expanded outline, in cells: the status mark (12 px) and its `sm` gap (4 px) come to 16 px, so a child's mark sits under its parent's title. The terminal's mark and gap are 2 cells too. */
@@ -175,7 +178,9 @@ export function vars(palette: Palette): string {
 function stepTitle(step: Step, now: number, lang: Lang): string {
   const parts = [escapeXml(step.title)]
   if (step.removedInRevision === true) parts.push(MESSAGES[lang].removedInRevision)
-  const duration = stepDurationMs(step, now)
+  // A running step's time grows every second; in the tooltip it would change the SVG source on each clock tick, the
+  // host would swap the drawing and its CSS motion would restart. The row's elapsed text carries the live time.
+  const duration = step.status === 'active' ? 0 : stepDurationMs(step, now)
   if (duration > 0) parts.push(formatDuration(duration, lang))
   if ((step.attempts ?? 0) > 1) parts.push(`↻${step.attempts}`)
 
@@ -218,6 +223,14 @@ function document(p: string, width: number, height: number, body: string, css: s
   const tip = title === '' ? '' : `<title>${escapeXml(title)}</title>`
 
   return `<svg xmlns="http://www.w3.org/2000/svg" class="${p}" width="${w}" height="${height}" viewBox="0 0 ${w} ${height}">${tip}<defs><style>${css}</style></defs>${body}</svg>`
+}
+
+/** An invisible `width` x `height` px hit box whose only content is a native `<title>` tooltip with the full title. */
+export function titleHitSvg(fullTitle: string, width: number, height: number): string {
+  const w = Math.max(1, Math.round(width))
+  const h = Math.max(1, Math.round(height))
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><title>${escapeXml(fullTitle)}</title><rect fill="#000" fill-opacity="0" x="0" y="0" width="${w}" height="${h}"/></svg>`
 }
 
 /** The no-plan activity strip: as long as a short plan's bar, never past `maxWidth`. */
@@ -275,10 +288,13 @@ export function barSvg(task: Task, opts: BarOptions): string {
     const left = Math.round(segment.x)
     const x = String(left)
     const w = String(Math.max(Math.round(segment.x + segment.width) - left, 1))
+    const hitLeft = Math.max(left - HIT_REACH, 0)
+    const hitX = String(hitLeft)
+    const hitW = String(Math.round(segment.x + segment.width) + HIT_REACH - hitLeft)
     body +=
       `<g><title>${stepTitle(segment.step, opts.now, lang)}</title>` +
       `<rect class="${TONE_CLASS[tone]}${pulse}"${faded} x="${x}" y="${y}" width="${w}" height="${SEGMENT_HEIGHT}" rx="${SEGMENT_RADIUS}"/>` +
-      `<rect fill="#000" fill-opacity="0" x="${x}" y="0" width="${w}" height="${BAR_HEIGHT}"/></g>`
+      `<rect fill="#000" fill-opacity="0" x="${hitX}" y="0" width="${hitW}" height="${BAR_HEIGHT}"/></g>`
   })
   body += '</g>'
 

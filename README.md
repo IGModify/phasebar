@@ -11,7 +11,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-2F6FEB?style=flat-square)](LICENSE)
 [![Claude Code mod](https://img.shields.io/badge/Claude%20Code-mod-555?style=flat-square)](#install)
-[![Version 0.5.4](https://img.shields.io/badge/version-0.5.4-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
+[![Version 0.5.5](https://img.shields.io/badge/version-0.5.5-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
 
 </div>
 

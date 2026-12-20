@@ -60,6 +60,8 @@ const usageAtom = atom({ plugin: 'phasebar', key: 'usage' } as const, EMPTY_USAG
 const compactingAtom = atom({ plugin: 'phasebar', key: 'compacting' } as const, false)
 /** Read only by the terminal render path; the frame timer is its only writer. */
 const motionFrame = atom({ plugin: 'phasebar', key: 'motionFrame' } as const, 0)
+/** Bumped once a second while a mounted row shows running work, so its elapsed times redraw; the clock timer is its only writer. */
+const clockTick = atom({ plugin: 'phasebar', key: 'clockTick' } as const, 0)
 
 /** Terminal shimmer: at most 10 frames a second. */
 const FRAME_MS = 100
@@ -148,8 +150,11 @@ let lastRenderErrorAt = Number.NEGATIVE_INFINITY
 let lastWaiting = false
 let doneTimer: Timer | null = null
 let motionTimer: Timer | null = null
+let clockTimer: Timer | null = null
 /** The terminal row has rendered and is not hidden: only then does the frame timer run. */
 let terminalMounted = false
+/** The desktop row has rendered and is not hidden: with running work it needs the clock timer (it has no frame timer). */
+let desktopMounted = false
 /** The registered `progress` tool while reporting is on; null while it is off (or after a reload, which drops it). */
 let reportTool: { dispose: () => Promise<void> } | null = null
 let toolChain: Promise<void> = Promise.resolve()
@@ -192,6 +197,29 @@ function syncMotion($: EngineInterface, core: CoreState): void {
   motionTimer = $.clock.every(FRAME_MS, () => {
     void safely($, 'frame', async () => {
       await update($, motionFrame, current => (current + 1) % FRAME_WRAP)
+    })
+  })
+}
+
+function stopClock(): void {
+  if (clockTimer !== null) {
+    clockTimer.cancel()
+    clockTimer = null
+  }
+}
+
+/**
+ * The elapsed-time clock: a once-a-second `clockTick` bump so the durations in a mounted row redraw (a render only
+ * re-runs when an atom it read changes). Runs while running work shows on the desktop, or on the terminal with the
+ * shimmer off (with it on, the frame timer already redraws every 100 ms). Any other state stops it, so an idle session costs nothing.
+ */
+function syncClock($: EngineInterface, core: CoreState): void {
+  const needed = isLive(core) && (desktopMounted || (terminalMounted && !settings.shimmer))
+  if (!needed) return stopClock()
+  if (clockTimer !== null) return
+  clockTimer = $.clock.every(1000, () => {
+    void safely($, 'clock', async () => {
+      await update($, clockTick, current => (current + 1) % FRAME_WRAP)
     })
   })
 }
@@ -251,6 +279,7 @@ async function dispatchNow($: EngineInterface, draft: Draft): Promise<void> {
   if (after === before) return
   await writeCore($, before, after)
   syncMotion($, after)
+  syncClock($, after)
   // Tool labels are transient: not worth a store write.
   const droppedTask = before.task !== null && after.task === null
   if ((draft.type !== 'tool' || droppedTask)) await persist($, await currentSessionId($), after)
@@ -466,6 +495,7 @@ async function runClear($: EngineInterface): Promise<string> {
   await dispatch($, { type: 'clear' })
   cancelDoneTimer()
   stopMotion()
+  stopClock()
 
   return MESSAGES[settings.lang].reply.cleared
 }
@@ -492,7 +522,9 @@ export const register: Register = (on, options) => {
   lastWaiting = false
   doneTimer = null
   motionTimer = null
+  clockTimer = null
   terminalMounted = false
+  desktopMounted = false
   // A reload drops the old copy's registration along with its hooks; the new copy registers again at session.start.
   reportTool = null
   toolChain = Promise.resolve()
@@ -574,6 +606,7 @@ export const register: Register = (on, options) => {
         })
         await writeCore($, held, restored)
         syncMotion($, restored)
+        syncClock($, restored)
         // A finished bar that was left behind goes once its doneSeconds are over (no collapse: that is for the transition).
         if (restored.task?.status === 'done') armDoneTimer($, restored.task.endedAt ?? 0, await $.clock.now())
         await persist($, await currentSessionId($), restored)
@@ -811,7 +844,10 @@ export const register: Register = (on, options) => {
         if (e.surface === 'terminal') {
           terminalMounted = false
           stopMotion()
+        } else if (e.surface === 'desktop') {
+          desktopMounted = false
         }
+        stopClock()
       } else {
         const held = await readAtoms($)
         // showAgents off: no agent row, no step-row agent info, no "N agents" suffix, on any surface.
@@ -990,6 +1026,9 @@ async function terminalBandRow(
   // The terminal is the only surface that animates from here: mark it mounted and start or stop the frame timer.
   terminalMounted = true
   syncMotion($, core)
+  syncClock($, core)
+  // Shimmer off: nothing else redraws the row, so the clock tick does.
+  if (!settings.shimmer && isLive(core)) await read($, clockTick)
   const frame = settings.shimmer && isLive(core) ? await read($, motionFrame) : undefined
 
   const el = $.ui.resolve(e)
@@ -1033,6 +1072,10 @@ async function desktopRow(
   const task = rowTask(core, now, settings.lang)
   if (task === null) return null
   const expanded = await read($, isExpanded)
+  // The desktop animates in CSS but has no frame timer: mark it mounted so the clock timer can tick the durations.
+  desktopMounted = true
+  syncClock($, core)
+  if (isLive(core)) await read($, clockTick)
   const columns = e.props.bodyColumns
   const rowWidth = columns > 0 ? Math.min(Math.max(columns * PX_PER_CELL, 320), 960) : DEFAULT_ROW_WIDTH
 

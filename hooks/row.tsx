@@ -1,7 +1,7 @@
 import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { AgentRow, Task } from '../types'
-import { barSvg, statusDotSvg, ROW_INSET, STATUS_DOT_SIZE } from './barSvg'
+import { barSvg, statusDotSvg, titleHitSvg, BAR_HEIGHT, ROW_INSET, STATUS_DOT_SIZE } from './barSvg'
 import type { BarTheme } from './barSvg'
 import { counterText } from './bridge'
 import { withAgentSegments } from './engine'
@@ -91,6 +91,8 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
   // The estimate (7.6 px a cell) runs a little wide of the real face, so the pre-cut gets a margin; the Text's own
   // truncate-end (flexShrink 1, minWidth 0) makes the final cut, only when the row truly cannot fit the title.
   const title = cutToWidth(fullTitle, Math.ceil(layout.titleWidth * TITLE_SLACK))
+  // Cut title: an invisible interactive SVG over it carries the full title as a native tooltip.
+  const cut = title !== fullTitle
   const alt = rowLabel(task, agents, opts.activity, lang)
   const bar = barSvg(barTask, { width: layout.barWidth, theme: opts.theme, shimmer: opts.shimmer, now: opts.now, lang, live, ...(task.status === 'noPlan' ? {} : { title: counterText(drawn, lang) }) })
   const dot = statusDotSvg(task, { theme: opts.theme, now: opts.now, live })
@@ -110,16 +112,21 @@ export function compactRow(el: RowElements, task: Task, agents: AgentRow[], opts
       <Box flexShrink={0}>
         <Svg isInteractive source={dot} alt={dotAlt(task, lang)} width={STATUS_DOT_SIZE} height={STATUS_DOT_SIZE} />
       </Box>
-      <Box flexShrink={1} minWidth={0}>
+      <Box {...(cut ? { key: 'title' } : {})} flexShrink={1} minWidth={0}>
         <Text weight="semibold" wrap="truncate-end">
           {title}
         </Text>
+        {cut ? (
+          <Box key="title-tip" position="absolute" top={0} left={0}>
+            <Svg isInteractive source={titleHitSvg(fullTitle, layout.titleWidth, BAR_HEIGHT)} alt={fullTitle} width={Math.max(1, Math.round(layout.titleWidth))} height={BAR_HEIGHT} />
+          </Box>
+        ) : null}
       </Box>
     </Box>
   )
   const barEl = (
     <Box key="bar" flexShrink={0}>
-      <Svg isInteractive source={bar} alt={alt || counterText(drawn, lang)} width={layout.barBox} height={12} />
+      <Svg isInteractive source={bar} alt={alt || counterText(drawn, lang)} width={layout.barBox} height={BAR_HEIGHT} />
     </Box>
   )
   // The state word takes the state's colour; nothing else is written here (no step or agent text).
