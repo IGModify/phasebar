@@ -1104,7 +1104,7 @@ async function desktopRow(
   return (
     <Box key="progress-block" flexDirection="column" gap={GAP_HEADER_TO_LIST_PX / PX_PER_CELL}>
       {compact}
-      {expandedView(el, task, core.agents, { now, theme: 'auto', lang: settings.lang })}
+      {expandedView(el, task, core.agents, { now, theme: 'auto', lang: settings.lang, rowWidth })}
     </Box>
   )
 }

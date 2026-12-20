@@ -6,8 +6,9 @@ import { MESSAGES } from './i18n'
 import type { Lang } from './i18n'
 import { agentRows, expandedList } from './expandedData'
 import type { AgentLine, ExpandedList, MarkKind, PhaseLine, StepLine } from './expandedData'
-import { ROW_INDENT, ROW_INSET } from './barSvg'
+import { titleHitSvg, BAR_HEIGHT, ROW_INDENT, ROW_INSET } from './barSvg'
 import { MARK_SIZE, markSvg, plusSvg } from './markSvg'
+import { estimateWidth, GAP_DOT } from './rowText'
 import type { BarColor } from './terminalBar'
 
 // Expanded view under the compact row: the phase list (only the active phase open) and the
@@ -24,6 +25,8 @@ export type ExpandedOptions = {
   theme: BarTheme
   /** Language of the texts; English when left out. */
   lang?: Lang
+  /** Width of the row in px (as the compact row gets it); decides which titles are cut and get a tooltip overlay. */
+  rowWidth?: number
 }
 
 export type TerminalExpandedOptions = {
@@ -33,6 +36,13 @@ export type TerminalExpandedOptions = {
 }
 
 const INDENT = ROW_INDENT
+
+/** Pixels a Box cell stands for on the desktop. */
+const PX_PER_CELL = 8
+/** Same margin the compact row gives its title: the estimate runs a little wide of the real face. */
+const TITLE_SLACK = 1.12
+/** Without a row width a title longer than this many characters counts as cut. */
+const FALLBACK_CHARS = 40
 
 /**
  * The outline's depth of the unbound agent rows: one level under the last level of steps (the header is level 0, its steps
@@ -67,6 +77,21 @@ export function expandedView(el: ExpandedDesktopElements, task: Task, agents: Ag
     )
   const grow = (key: string): RenderElement => <Box key={key} flexGrow={1} />
 
+  // Title column budget in px: the row's width minus insets, indent, mark and the fixed texts (all by the same estimator).
+  // Cut titles get an invisible interactive SVG over them whose <title> is the full text (native tooltip).
+  const fixedPx = (texts: string[]): number => texts.reduce((sum, text) => sum + (text === '' ? 0 : estimateWidth(text) + GAP_DOT), 0)
+  const titleBudget = (levels: number, texts: string[], extra = 0): number =>
+    opts.rowWidth === undefined
+      ? estimateWidth('x'.repeat(FALLBACK_CHARS))
+      : Math.max(1, opts.rowWidth - 2 * ROW_INSET * PX_PER_CELL - levels * INDENT * PX_PER_CELL - MARK_SIZE - GAP_DOT - extra - fixedPx(texts))
+  const isCut = (title: string, budget: number): boolean =>
+    opts.rowWidth === undefined ? [...title].length > FALLBACK_CHARS : estimateWidth(title) > budget * TITLE_SLACK
+  const tipEl = (id: string, title: string, budget: number): RenderElement => (
+    <Box key={`title-tip-${id}`} position="absolute" top={0} left={0}>
+      <Svg isInteractive source={titleHitSvg(title, budget, BAR_HEIGHT)} alt={title} width={Math.max(1, Math.round(budget))} height={BAR_HEIGHT} />
+    </Box>
+  )
+
   const phaseRow = (phase: PhaseLine, i: number): RenderElement => (
     <Box key={`phase-${i}`} flexDirection="column" gap="xs" paddingLeft={INDENT}>
       <Box key="line" flexDirection="row" alignItems="center" gap="sm">
@@ -78,16 +103,21 @@ export function expandedView(el: ExpandedDesktopElements, task: Task, agents: Ag
         </Box>
         {fixed('meta', phase.meta, true)}
       </Box>
-      {phase.steps.map((step, j) => stepRow(step, `${i}-${j}`))}
+      {phase.steps.map((step, j) => stepRow(step, `${i}-${j}`, 2))}
     </Box>
   )
-  const stepRow = (step: StepLine, id: string, indent = INDENT): RenderElement => (
-    <Box key={`step-${id}`} flexDirection="row" alignItems="center" gap="sm" paddingLeft={indent}>
+  const stepRow = (step: StepLine, id: string, levels = 1): RenderElement => {
+    const budget = titleBudget(levels, [step.retry, step.removed === '' ? '' : `· ${step.removed}`, step.agent, step.duration], step.added ? MARK_SIZE + GAP_DOT : 0)
+    const cut = isCut(step.title, budget)
+
+    return (
+    <Box key={`step-${id}`} flexDirection="row" alignItems="center" gap="sm" paddingLeft={INDENT}>
       {markEl('mark', step.mark, step.faded, `ps${id.replace('-', 'x')}`)}
-      <Box key="title" flexShrink={1} minWidth={0}>
+      <Box {...(cut ? { key: `title-${id}` } : {})} flexShrink={1} minWidth={0}>
         <Text dimColor={step.faded} wrap="truncate-end">
           {step.title}
         </Text>
+        {cut ? tipEl(id, step.title, budget) : null}
       </Box>
       {step.added ? (
         <Box key="added" flexShrink={0}>
@@ -100,19 +130,26 @@ export function expandedView(el: ExpandedDesktopElements, task: Task, agents: Ag
       {fixed('agent', step.agent, false)}
       {fixed('duration', step.duration, true)}
     </Box>
-  )
-  const agentRow = (agent: AgentLine, i: number): RenderElement => (
+    )
+  }
+  const agentRow = (agent: AgentLine, i: number): RenderElement => {
+    const budget = titleBudget(agentLevel(shown) + 0, [agent.info, agent.duration])
+    const cut = isCut(agent.title, budget)
+
+    return (
     <Box key={`agent-${i}`} flexDirection="row" alignItems="center" gap="sm">
       {markEl('mark', agent.mark, agent.finished, `pa${i}`)}
-      <Box key="title" flexGrow={1} flexShrink={1} minWidth={0}>
+      <Box key={cut ? `title-a${i}` : 'title'} flexGrow={1} flexShrink={1} minWidth={0}>
         <Text dimColor={agent.finished} wrap="truncate-end">
           {agent.title}
         </Text>
+        {cut ? tipEl(`a${i}`, agent.title, budget) : null}
       </Box>
       {fixed('info', agent.info, agent.finished)}
       {fixed('duration', agent.duration, true)}
     </Box>
-  )
+    )
+  }
 
   return (
     <Box key="progress-expanded" flexDirection="column" gap="sm" paddingX={ROW_INSET}>
