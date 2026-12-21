@@ -129,6 +129,19 @@ claude plugin install phasebar --marketplace IGModify/phasebar
 
 In the desktop app, where `/plugin` does not run: click + next to the prompt box, then Plugins, Add marketplace with `IGModify/phasebar`, then Add plugin.
 
+## Update
+
+Claude Code keeps auto-update off for third-party marketplaces, so new versions do not arrive on their own unless you turn it on.
+
+To turn it on, once: run `/plugin` in a terminal session, open the **Marketplaces** tab, select `phasebar` and turn auto-update on.
+
+To update by hand, from a shell:
+```
+claude plugin marketplace update phasebar
+claude plugin update phasebar@phasebar
+```
+Then restart Claude Code or the desktop app.
+
 ## Settings
 
 | Setting | Default | What it does |
