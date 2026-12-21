@@ -983,11 +983,19 @@ async function refreshUsage($: EngineInterface, compacted = false): Promise<void
   })
 }
 
-/** Compact now: the same compaction /compact makes, between turns. A skip or a failure is told; the button comes back. */
-async function runCompact($: EngineInterface): Promise<void> {
+/**
+ * Compact now: the same compaction /compact makes, between turns. A skip or a failure is told; the button comes back.
+ * The desktop app drives the engine as an SDK session, where `$.session.compact()` is refused, so there the press runs the
+ * /compact command itself; the `session.compact` hook then takes the new reading.
+ */
+async function runCompact($: EngineInterface, surface: 'desktop' | 'terminal'): Promise<void> {
   // A compaction that ran resets the context: its next reading is taken as it is, empty included. A skipped one changed nothing.
   let compacted = false
   try {
+    if (surface === 'desktop') {
+      await $.command.run({ command: 'compact' })
+      return
+    }
     const result = await $.session.compact()
     compacted = result.skip === undefined
     if (result.skip !== undefined) $.ui.toast(`phasebar: ${result.skip}`.slice(0, 160))
@@ -1009,12 +1017,13 @@ async function usageElement($: EngineInterface, e: RenderInput<'AbovePrompt'>, n
     const snap = await read($, usageAtom)
     const meters = metersOf(snap, now, settings.lang)
     if (meters.length === 0) return null
+    const surface = e.surface
     const canCompact = !e.props.isWorking && !(await read($, compactingAtom))
     const onCompact = (): void => {
       void safely($, 'compact', async () => {
         await update($, compactingAtom, () => true)
         // Work a press starts ends with the press; a timer starts the compaction in a dispatch of its own.
-        $.clock.after(1, () => runCompact($))
+        $.clock.after(1, () => runCompact($, surface))
       })
     }
     // The row's room: the desktop's px as the progress row counts them (no lower bound: a narrow band never overlaps), the terminal's cells.
