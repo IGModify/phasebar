@@ -204,10 +204,20 @@ export function tokensText(n: number): string {
   return String(Math.round(n))
 }
 
+/** One formatter per language and zone: building one is costly and the meters ask every second. */
+const CLOCK_FORMATS = new Map<string, Intl.DateTimeFormat>()
+
 /** The clock time of a reset in the language's own form: weekday and 24 h time ("Sat 14:00", "Cmt 14:00"). */
 export function resetClock(at: number, lang: Lang, timeZone?: string): string {
   try {
-    return new Intl.DateTimeFormat(LOCALE[lang], { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...(timeZone === undefined ? {} : { timeZone }) }).format(new Date(at))
+    const key = `${lang}|${timeZone ?? ''}`
+    let format = CLOCK_FORMATS.get(key)
+    if (format === undefined) {
+      format = new Intl.DateTimeFormat(LOCALE[lang], { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...(timeZone === undefined ? {} : { timeZone }) })
+      CLOCK_FORMATS.set(key, format)
+    }
+
+    return format.format(new Date(at))
   } catch {
     return ''
   }
@@ -260,4 +270,9 @@ export function fillOf(percent: number, size: number): number {
   if (percent >= 100) return size
 
   return Math.min(Math.max(Math.round((percent / 100) * size), 1), size - 1)
+}
+
+/** Whether `metersOf` would give any meter (it filters none): the cheap test for callers that only need that. */
+export function hasMeters(snap: UsageSnap): boolean {
+  return snap.context !== null || snap.limits.length > 0
 }

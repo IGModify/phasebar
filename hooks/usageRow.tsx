@@ -83,9 +83,9 @@ export function desktopUsage(el: UsageDesktopElements, opts: UsageOptions): Rend
 
   // Only the 3 px track is a picture; percent, label, countdown and link are host Text on one centre line (alignItems centre).
   // A group is exactly as wide as its content, groups are a constant `colGap` apart and nothing is reserved after a group's
-  // last element, so every visible gap between groups is the same. Link showing: left-aligned at the inset. No link: centred.
+  // last element, so every visible gap between groups is the same. The block (the link included) is always centred.
   return (
-    <Box key="usage-row" flexDirection="row" alignItems="center" justifyContent={link ? 'flex-start' : 'center'} gap={slots.colGap / CELL_PX} paddingLeft={ROW_INSET + plan.inset / CELL_PX} paddingRight={ROW_INSET}>
+    <Box key="usage-row" flexDirection="row" alignItems="center" justifyContent="center" gap={slots.colGap / CELL_PX} paddingX={ROW_INSET}>
       {opts.meters.slice(0, plan.shown).map(meter => {
         const color = textColor(meter.tone)
 
@@ -146,8 +146,8 @@ export function terminalUsage(el: UsageTerminalElements, opts: UsageOptions): Re
     return cells
   }
   const total = shown.reduce((sum, meter) => sum + widthOf(meter), 0) + Math.max(shown.length - 1, 0) * slots.colGap
-  // No link: the block is centred in the available cells by padding its left; with the link it stays left-aligned.
-  const left = link ? 0 : Math.max(Math.floor((opts.width - total) / 2), 0)
+  // The block (the link included) is centred in the available cells by padding its left.
+  const left = Math.max(Math.floor((opts.width - total) / 2), 0)
 
   return (
     <Box key="usage-row" flexDirection="row" gap={slots.colGap} paddingLeft={left}>

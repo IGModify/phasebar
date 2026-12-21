@@ -753,10 +753,11 @@ function onTool(state: CoreState, event: Extract<CoreEvent, { type: 'tool' }>): 
     // A running agent keeps the finished task reopened (settle), so only an idle done task goes.
     if (state.task?.status === 'done' && event.own !== true && !runsAgent(state.agents)) return { ...dropTask(state), activity: event.label }
 
-    return { ...state, activity: event.label }
+    return state.activity === event.label ? state : { ...state, activity: event.label }
   }
   const id = event.agentId
-  if (!state.agents.some(agent => agent.agentId === id)) return state
+  const row = state.agents.find(agent => agent.agentId === id)
+  if (row === undefined || row.currentTool === event.label) return state
 
   return { ...state, agents: state.agents.map(agent => (agent.agentId === id ? { ...agent, currentTool: event.label } : agent)) }
 }
@@ -937,5 +938,10 @@ export function reduce(state: CoreState, event: CoreEvent): CoreState {
   const stamped = next.task === null || next.mainModel === undefined ? next.task : stampMainModel(next.task, next.mainModel, event.at)
   const task = stamped === null ? null : settle(stamped, next.agents, event.at)
 
-  return { ...next, task, lastEventAt: event.at }
+  // A tool call is not a state change of its own: it leaves lastEventAt alone (the other events stamp it), so a call
+  // that changes nothing returns the very same state and nothing is written or redrawn.
+  const lastEventAt = event.type === 'tool' ? next.lastEventAt : event.at
+  if (task === next.task && lastEventAt === next.lastEventAt) return next
+
+  return { ...next, task, lastEventAt }
 }

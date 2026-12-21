@@ -303,9 +303,6 @@ export function barSvg(task: Task, opts: BarOptions): string {
 
 export const STATUS_DOT_SIZE = 12
 
-/** Where the status dot's circle starts inside its 12 px box (radius 4.5), in whole pixels: the left edge the row content shows. */
-export const STATUS_DOT_INSET = Math.round(STATUS_DOT_SIZE / 2 - 4.5)
-
 /** The status dot, drawn from the same palette as the bar: check when done, red when failed, amber when waiting. Still: no motion. */
 export function statusDotSvg(task: Task, opts: { theme: BarTheme; idPrefix?: string; now?: number; live?: boolean }): string {
   const p = (opts.idPrefix ?? 'pd').replace(/[^a-zA-Z0-9]/g, '') || 'pd'

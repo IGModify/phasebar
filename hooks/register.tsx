@@ -19,7 +19,7 @@ import { commandList, effectiveReporting, readSettings } from './settings'
 import type { Settings } from './settings'
 import type { Lang } from './i18n'
 import { terminalRow } from './terminalRow'
-import { EMPTY_USAGE, mergeLimits, mergeUsage, metersOf, sameUsage, snapOf } from './usage'
+import { EMPTY_USAGE, hasMeters, mergeLimits, mergeUsage, metersOf, sameUsage, snapOf } from './usage'
 import type { UsageSnap } from './usage'
 import { DIVIDER_COLOR, DIVIDER_PX, GAP_HEADER_TO_LIST_PX, GAP_USAGE_TO_HEADER_PX } from './typeScale'
 import { desktopUsage, terminalUsage } from './usageRow'
@@ -59,9 +59,11 @@ const usageAtom = atom({ plugin: 'phasebar', key: 'usage' } as const, EMPTY_USAG
 /** A compaction started from the Compact now button is running: the button stays away until it ends. */
 const compactingAtom = atom({ plugin: 'phasebar', key: 'compacting' } as const, false)
 /** Read only by the terminal render path; the frame timer is its only writer. */
-const motionFrame = atom({ plugin: 'phasebar', key: 'motionFrame' } as const, 0)
+const motionFrameRef = { plugin: 'phasebar', key: 'motionFrame' } as const
+const motionFrame = atom(motionFrameRef, 0)
 /** Bumped once a second while a mounted row shows running work, so its elapsed times redraw; the clock timer is its only writer. */
-const clockTick = atom({ plugin: 'phasebar', key: 'clockTick' } as const, 0)
+const clockTickRef = { plugin: 'phasebar', key: 'clockTick' } as const
+const clockTick = atom(clockTickRef, 0)
 
 /** Terminal shimmer: at most 10 frames a second. */
 const FRAME_MS = 100
@@ -80,15 +82,25 @@ type Draft = CoreEvent extends infer E ? (E extends { at: number } ? Omit<E, 'at
  * queued behind another job: only render code (read-only) and the first load of the cache use it.
  */
 async function readAtoms($: EngineInterface): Promise<CoreState> {
+  // Sequential on purpose: the host's docs promise a subscription per `read` made while a render draws, and say nothing of concurrent reads.
+  const taskNow = dropStalled(await read($, task))
+  const agentsNow = await read($, agents)
+  const lastEventAtNow = await read($, lastEventAt)
+  const activityNow = await read($, activity)
+  const earlyReportsNow = await read($, earlyReports)
+  const taskListNow = await read($, taskList)
+  const turnStartedAtNow = await read($, turnStartedAt)
+  const mainModelNow = await read($, mainModelAtom)
+
   return {
-    task: dropStalled(await read($, task)),
-    agents: await read($, agents),
-    lastEventAt: await read($, lastEventAt),
-    activity: await read($, activity),
-    earlyReports: await read($, earlyReports),
-    taskList: await read($, taskList),
-    ...(((await read($, turnStartedAt)) > 0) ? { turnStartedAt: await read($, turnStartedAt) } : {}),
-    ...(((await read($, mainModelAtom)) !== '') ? { mainModel: await read($, mainModelAtom) } : {}),
+    task: taskNow,
+    agents: agentsNow,
+    lastEventAt: lastEventAtNow,
+    activity: activityNow,
+    earlyReports: earlyReportsNow,
+    taskList: taskListNow,
+    ...(turnStartedAtNow > 0 ? { turnStartedAt: turnStartedAtNow } : {}),
+    ...(mainModelNow !== '' ? { mainModel: mainModelNow } : {}),
   }
 }
 
@@ -158,6 +170,15 @@ let desktopMounted = false
 /** The registered `progress` tool while reporting is on; null while it is off (or after a reload, which drops it). */
 let reportTool: { dispose: () => Promise<void> } | null = null
 let toolChain: Promise<void> = Promise.resolve()
+/** The tick counters the two timers write (one set each, no read); a reload starts them at 0. */
+let motionCount = 0
+let clockCount = 0
+/** When the last usage reading ran (ms); a turn end right after a measurement does not read again. */
+let lastUsageRefreshAt = Number.NEGATIVE_INFINITY
+/** The store held no plan windows when last asked; not asked again until this load saves some. */
+let storedLimitsEmpty = false
+/** A usage reading within this gap of the last one is skipped at a turn's end (the measure hook reads right after). */
+const USAGE_REFRESH_GAP_MS = 1500
 /** The last main model dispatched; an unchanged model costs nothing. */
 let lastMainModel = ''
 
@@ -196,7 +217,8 @@ function syncMotion($: EngineInterface, core: CoreState): void {
   if (motionTimer !== null) return
   motionTimer = $.clock.every(FRAME_MS, () => {
     void safely($, 'frame', async () => {
-      await update($, motionFrame, current => (current + 1) % FRAME_WRAP)
+      motionCount = (motionCount + 1) % FRAME_WRAP
+      await $.state.set(motionFrameRef, motionCount)
     })
   })
 }
@@ -219,7 +241,8 @@ function syncClock($: EngineInterface, core: CoreState): void {
   if (clockTimer !== null) return
   clockTimer = $.clock.every(1000, () => {
     void safely($, 'clock', async () => {
-      await update($, clockTick, current => (current + 1) % FRAME_WRAP)
+      clockCount = (clockCount + 1) % FRAME_WRAP
+      await $.state.set(clockTickRef, clockCount)
     })
   })
 }
@@ -523,6 +546,10 @@ export const register: Register = (on, options) => {
   doneTimer = null
   motionTimer = null
   clockTimer = null
+  motionCount = 0
+  clockCount = 0
+  lastUsageRefreshAt = Number.NEGATIVE_INFINITY
+  storedLimitsEmpty = false
   terminalMounted = false
   desktopMounted = false
   // A reload drops the old copy's registration along with its hooks; the new copy registers again at session.start.
@@ -758,7 +785,11 @@ export const register: Register = (on, options) => {
     const ran = await next(e)
     if (e.agentId === undefined) {
       await safely($, 'turn.complete', () => dispatch($, { type: 'turnComplete', isAborted: e.isAborted }))
-      if (settings.usageMeters) await safely($, 'usage', () => refreshUsage($))
+      if (settings.usageMeters) {
+        await safely($, 'usage', async () => {
+          if ((await $.clock.now()) - lastUsageRefreshAt >= USAGE_REFRESH_GAP_MS) await refreshUsage($)
+        })
+      }
     }
 
     return ran
@@ -788,10 +819,11 @@ export const register: Register = (on, options) => {
 
   // The host's own task-list card: hidden (an empty Box) while the option is on. Errored, interrupted and expanded rows
   // (ctrl+o, --verbose) and every other tool pass untouched; any failure leaves the row as it was.
-  on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
+  // Settings are the options of this activation (a change reloads the module), so the hook is registered only with the option on.
+  if (settings.hideTaskCard) on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
     try {
       const props = e.props
-      if (!settings.hideTaskCard || !TASK_CARD_TOOLS.has(props.tool)) return next(e)
+      if (!TASK_CARD_TOOLS.has(props.tool)) return next(e)
       if (props.isErrored || props.isInterrupted || props.isExpanded === true) return next(e)
       const { Box } = $.ui.resolve(e)
 
@@ -823,7 +855,7 @@ export const register: Register = (on, options) => {
     on('ui.render', { component: 'AbovePromptList', plugin: '*' }, async ($, e, next) => {
       try {
         const rows = e.props.rows
-        const hide = rows.some(row => row.plugin === 'phasebar') && metersOf(await read($, usageAtom), 0, settings.lang).length > 0
+        const hide = rows.some(row => row.plugin === 'phasebar') && hasMeters(await read($, usageAtom))
         if (hide) {
           const kept = rows.filter(row => !isSkinsRow(row.plugin))
           if (kept.length !== rows.length) return next({ ...e, props: { ...e.props, rows: kept } })
@@ -839,6 +871,8 @@ export const register: Register = (on, options) => {
   // Desktop and terminal: the compact row. Every other surface: the temporary one-line summary.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     let row: RenderElement | null = null
+    // One clock reading per render: the error gap and the usage meters' countdowns share it.
+    const renderNow = await $.clock.now()
     try {
       if (await read($, isHidden)) {
         if (e.surface === 'terminal') {
@@ -867,14 +901,13 @@ export const register: Register = (on, options) => {
         }
       }
     } catch (error) {
-      const now = await $.clock.now()
-      if (now - lastRenderErrorAt >= RENDER_ERROR_GAP_MS) {
-        lastRenderErrorAt = now
+      if (renderNow - lastRenderErrorAt >= RENDER_ERROR_GAP_MS) {
+        lastRenderErrorAt = renderNow
         await report($, 'render', error)
       }
     }
 
-    const meters = await usageElement($, e)
+    const meters = await usageElement($, e, renderNow)
     if (meters === null) return row ?? next(e)
     if (row === null) return meters
     const { Box } = $.ui.resolve(e)
@@ -910,6 +943,7 @@ async function restoreUsage($: EngineInterface): Promise<void> {
   const now = await $.clock.now()
   const held = await read($, usageAtom)
   const stored = await loadLimits($, now)
+  storedLimitsEmpty = stored.length === 0
   const limits = held.limits.length > 0 ? mergeLimits(stored, held.limits, now) : stored
   const context = await loadContext($, await currentSessionId($))
   const snap: UsageSnap = { context: context?.context ?? null, ...(context?.tokens === undefined ? {} : { tokens: context.tokens, window: context.window }), limits }
@@ -925,14 +959,24 @@ async function refreshUsage($: EngineInterface, compacted = false): Promise<void
   // A summary breakdown is counted locally; it is asked for only for the compaction window it names.
   const usage = await $.session.usage({ breakdown: 'summary' })
   const now = await $.clock.now()
+  lastUsageRefreshAt = now
   const held: UsageSnap = await read($, usageAtom)
   // The stored windows stand in when the atom has none yet (a reading that came before the start hook's restore).
-  const known: UsageSnap = held.limits.length > 0 ? held : { ...held, limits: await loadLimits($, now) }
+  // An empty store is asked once; saving windows below makes it worth asking again.
+  let known: UsageSnap = held
+  if (held.limits.length === 0 && !storedLimitsEmpty) {
+    const stored = await loadLimits($, now)
+    storedLimitsEmpty = stored.length === 0
+    known = { ...held, limits: stored }
+  }
   const snap = mergeUsage(known, snapOf(usage.context, usage.context.breakdown?.rawMaxTokens, usage.rateLimits), now, compacted)
   if (sameUsage(held, snap)) return
   await update($, usageAtom, () => snap)
   await safely($, 'usage save', async () => {
-    if (JSON.stringify(held.limits) !== JSON.stringify(snap.limits)) await saveLimits($, now, snap.limits)
+    if (JSON.stringify(held.limits) !== JSON.stringify(snap.limits)) {
+      await saveLimits($, now, snap.limits)
+      storedLimitsEmpty = false
+    }
     if (held.context !== snap.context || held.tokens !== snap.tokens || held.window !== snap.window) {
       await saveContext($, await currentSessionId($), snap.context === null ? null : { context: snap.context, ...(snap.tokens === undefined ? {} : { tokens: snap.tokens, window: snap.window }) })
     }
@@ -958,12 +1002,12 @@ async function runCompact($: EngineInterface): Promise<void> {
 }
 
 /** The usage row for the desktop and the terminal, or null (option off, no reading, other surface, a failure). */
-async function usageElement($: EngineInterface, e: RenderInput<'AbovePrompt'>): Promise<RenderElement | null> {
+async function usageElement($: EngineInterface, e: RenderInput<'AbovePrompt'>, now: number): Promise<RenderElement | null> {
   if (!settings.usageMeters) return null
   try {
     if (e.surface !== 'desktop' && e.surface !== 'terminal') return null
     const snap = await read($, usageAtom)
-    const meters = metersOf(snap, await $.clock.now(), settings.lang)
+    const meters = metersOf(snap, now, settings.lang)
     if (meters.length === 0) return null
     const canCompact = !e.props.isWorking && !(await read($, compactingAtom))
     const onCompact = (): void => {

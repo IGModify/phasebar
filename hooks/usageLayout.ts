@@ -1,4 +1,3 @@
-import { STATUS_DOT_INSET } from './barSvg'
 import { displayWidth, MESSAGES } from './i18n'
 import type { Lang } from './i18n'
 import { SMALL_PX } from './typeScale'
@@ -9,8 +8,7 @@ import { SMALL_PX } from './typeScale'
 // (generous on purpose: an overlap is worse than a gap) used only to decide what to drop when the row is short; they are
 // never drawn: the row lays the real texts out with exact gaps and nothing reserved after a group, so every visible gap
 // between groups is the constant `colGap`. The compact link takes room only while it shows, right after the context
-// label. Without the link the block of groups is centred in the row (no inset); with it the row is left-aligned at the
-// inset. Short row, in this order: the countdowns go, then the labels, then the percent; the track and the link stay.
+// label. The block of groups (the link included) is always centred in the row. Short row, in this order: the countdowns go, then the labels, then the percent; the track and the link stay.
 
 export type Detail = 'full' | 'noReset' | 'noLabel' | 'trackOnly'
 
@@ -24,8 +22,6 @@ export type ColumnInfo = { id: string; isContext: boolean; label: string }
 export type Column = { isContext: boolean; label: number; reset: number }
 
 export type Slots = {
-  /** Blank space left of the first track. */
-  inset: number
   track: number
   /** The least a track shrinks to when even the track-only row does not fit. */
   trackMin: number
@@ -51,9 +47,7 @@ export type Plan = {
   shown: number
   /** Width of the context group's link area (gap included); 0 while the link is hidden or without a context. */
   linkArea: number
-  /** Blank space left of the first group: the inset while the compact link shows (left-aligned row), 0 otherwise (the block is centred). */
-  inset: number
-  /** The row (estimated): inset, the groups and the gaps between. */
+  /** The row (estimated): the groups and the gaps between. */
   total: number
 }
 
@@ -79,11 +73,10 @@ function groupWidth(s: Slots, column: Column, detail: Detail, track: number, lin
 export function planColumns(s: Slots, avail: number, link: boolean): Plan {
   const make = (detail: Detail, track: number, shown: number): Plan => {
     const widths = s.columns.slice(0, shown).map(column => groupWidth(s, column, detail, track, link))
-    const inset = link ? s.inset : 0
-    const total = inset + widths.reduce((sum, width) => sum + width, 0) + Math.max(shown - 1, 0) * s.colGap
+    const total = widths.reduce((sum, width) => sum + width, 0) + Math.max(shown - 1, 0) * s.colGap
     const linkArea = link && s.columns[0]?.isContext === true && s.link > 0 ? s.gap + s.link : 0
 
-    return { detail, track, widths, shown, linkArea, inset, total }
+    return { detail, track, widths, shown, linkArea, total }
   }
   const count = s.columns.length
   for (const detail of DETAILS) {
@@ -117,17 +110,16 @@ const EM_PER_CELL = 0.6
 export const textPx = (text: string, size: number): number => Math.ceil(displayWidth(text) * EM_PER_CELL * size)
 
 /** Desktop sizes in px. */
-export const DESKTOP = { inset: STATUS_DOT_INSET, track: 48, trackMin: 24, gap: 8, labelGap: 4, colGap: 24 } as const
+export const DESKTOP = { track: 48, trackMin: 24, gap: 8, labelGap: 4, colGap: 24 } as const
 
 /** The width of "100%" in tabular figures at the small size: three digits of 0.6 em and a percent sign of 0.9 em. */
 export const PCT_PX = Math.ceil(SMALL_PX * (3 * 0.6 + 0.9))
 
 /** The desktop slots for these meters in `lang`. */
-export function desktopSlots(meters: readonly ColumnInfo[], lang: Lang, inset: number = DESKTOP.inset): Slots {
+export function desktopSlots(meters: readonly ColumnInfo[], lang: Lang): Slots {
   const hasContext = meters[0]?.isContext === true
 
   return {
-    inset,
     track: DESKTOP.track,
     trackMin: DESKTOP.trackMin,
     gap: DESKTOP.gap,
@@ -151,7 +143,6 @@ export function terminalSlots(meters: readonly ColumnInfo[], lang: Lang): Slots 
   const hasContext = meters[0]?.isContext === true
 
   return {
-    inset: 0,
     track: TERMINAL.track,
     trackMin: TERMINAL.trackMin,
     gap: TERMINAL.gap,
