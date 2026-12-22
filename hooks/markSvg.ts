@@ -54,7 +54,7 @@ export type MarkOptions = {
   theme: BarTheme
   /** Scopes the CSS class and keyframes; set it when several marks share one HTML document. */
   idPrefix?: string
-  /** Drawn faded (a step a revision left out, a finished agent). */
+  /** Drawn faded (a finished agent). */
   faded?: boolean
 }
 

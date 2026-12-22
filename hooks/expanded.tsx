@@ -107,14 +107,14 @@ export function expandedView(el: ExpandedDesktopElements, task: Task, agents: Ag
     </Box>
   )
   const stepRow = (step: StepLine, id: string, levels = 1): RenderElement => {
-    const budget = titleBudget(levels, [step.retry, step.removed === '' ? '' : `· ${step.removed}`, step.agent, step.duration], step.added ? MARK_SIZE + GAP_DOT : 0)
+    const budget = titleBudget(levels, [step.retry, step.agent, step.duration], step.added ? MARK_SIZE + GAP_DOT : 0)
     const cut = isCut(step.title, budget)
 
     return (
     <Box key={`step-${id}`} flexDirection="row" alignItems="center" gap="sm" paddingLeft={INDENT}>
-      {markEl('mark', step.mark, step.faded, `ps${id.replace('-', 'x')}`)}
+      {markEl('mark', step.mark, false, `ps${id.replace('-', 'x')}`)}
       <Box {...(cut ? { key: `title-${id}` } : {})} flexShrink={1} minWidth={0}>
-        <Text dimColor={step.faded} wrap="truncate-end">
+        <Text wrap="truncate-end">
           {step.title}
         </Text>
         {cut ? tipEl(id, step.title, budget) : null}
@@ -125,7 +125,6 @@ export function expandedView(el: ExpandedDesktopElements, task: Task, agents: Ag
         </Box>
       ) : null}
       {fixed('retry', step.retry, false)}
-      {fixed('removed', step.removed === '' ? '' : `· ${step.removed}`, true)}
       {grow('grow')}
       {fixed('agent', step.agent, false)}
       {fixed('duration', step.duration, true)}
@@ -206,9 +205,9 @@ export function terminalExpandedView(el: ExpandedTerminalElements, task: Task, a
 
   const stepRow = (step: StepLine, id: string, indent = INDENT): RenderElement => (
     <Box key={`step-${id}`} flexDirection="row" gap={1} paddingLeft={indent}>
-      {markEl(step.mark, step.faded)}
+      {markEl(step.mark, false)}
       <Box key="title" flexShrink={1} minWidth={0}>
-        <Text dimColor={step.faded} wrap="truncate-end">
+        <Text wrap="truncate-end">
           {step.title}
         </Text>
       </Box>
@@ -220,7 +219,6 @@ export function terminalExpandedView(el: ExpandedTerminalElements, task: Task, a
         </Box>
       ) : null}
       {fixed('retry', step.retry, false)}
-      {fixed('removed', step.removed === '' ? '' : `· ${step.removed}`, true)}
       {grow('grow')}
       {fixed('agent', step.agent, false)}
       {fixed('duration', step.duration, true)}

@@ -11,7 +11,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-2F6FEB?style=flat-square)](LICENSE)
 [![Claude Code mod](https://img.shields.io/badge/Claude%20Code-mod-555?style=flat-square)](#install)
-[![Version 0.5.8](https://img.shields.io/badge/version-0.5.8-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
+[![Version 0.5.9](https://img.shields.io/badge/version-0.5.9-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
 
 </div>
 
@@ -30,7 +30,7 @@ Claude Code's built-in task card is a static list inside the transcript, and it 
 - **Activity strip.** With no task list or plan, a thin strip shows what agents and the main session are doing.
 - **Built-in task card hidden.** The `hideTaskCard` option (on by default) hides Claude Code's own task-list card in the transcript, because the bar replaces it.
 - **Tooltips.** Hover a segment for its step, phase and time; the hover target is taller than the 3 px track and covers the gaps, so no precise aim is needed. A title cut to fit the row (the main title, or a step or agent in the expanded list) shows its full text on hover.
-- **Quiet motion.** A calm opacity pulse on the active segment while it runs; off under reduced motion. Colour only says state.
+- **Quiet motion.** A short piece glides along the active segment while it runs (a very narrow segment pulses instead); off under reduced motion. Colour only says state.
 
 The UI ships in 10 languages (see [Languages](#languages)).
 
@@ -49,7 +49,7 @@ The UI ships in 10 languages (see [Languages](#languages)).
 | Error | `Error` | A step's agent failed. |
 | Stopped | `Stopped` | The run was interrupted; every segment turns faint gray. |
 | Done | none | Every segment green and a check; the text and the count are left out on purpose. A task is not done while a subagent runs; it finishes when the last one reports, and reopens if a new subagent starts in the same turn. A background task (a dev server, a watch) never holds the bar open: it keeps its row and segment but does not count as a running subagent. Once a new message or new work (a tool call) begins, the finished bar leaves and the live strip shows the work. |
-| No plan | the current activity | A thin activity strip while work runs and there is no task list or plan. It shows only the current work: running agents and agents that finished in the current turn (agents of earlier turns are dropped at the next turn start; a resumed one comes back running). The bar has one segment per such agent or background task (same order, done green as in a task bar, running blue with a calm pulse, failed red, stopped faint), then one live blue segment while the main session itself is working; main-session activity without agents is one blue line. The dot is blue while work runs and gray when nothing does. The time is the earliest running agent's own; with the main session alone it counts from the start of the current turn. The title names the working agent (one agent: its description; several: `2 agents` or `2 background tasks`; main session alone: its current activity such as `Bash sed`; `Session` only as the idle label), the text after the bar is the detail, never a repeat of the title (for example `sonnet · Edit a.ts` or `Read b.ts`). With `showAgents` off it shows only the count. |
+| No plan | the current activity | A thin activity strip while work runs and there is no task list or plan. It shows only the current work: running agents and agents that finished in the current turn (agents of earlier turns are dropped at the next turn start; a resumed one comes back running). The bar has one segment per such agent or background task (same order, done green as in a task bar, running blue with a slowly gliding piece, failed red, stopped faint), then one live blue segment while the main session itself is working; main-session activity without agents is one blue line. The dot is blue while work runs and gray when nothing does. The time is the earliest running agent's own; with the main session alone it counts from the start of the current turn. The title names the working agent (one agent: its description; several: `2 agents` or `2 background tasks`; main session alone: its current activity such as `Bash sed`; `Session` only as the idle label), the text after the bar is the detail, never a repeat of the title (for example `sonnet · Edit a.ts` or `Read b.ts`). With `showAgents` off it shows only the count. |
 
 ## Expanded view
 
@@ -62,7 +62,7 @@ Press the chevron on the row to open the phase list. Only the active phase lists
 
 - Each step shows the agent working on it as `model · tool`, for example `haiku 5.5 · Grep`.
 - `↻N` marks a step that has run N attempts.
-- A blue `+` marks a step a plan revision added; a step it dropped is faded and labelled.
+- A blue `+` marks a step a plan revision added; a step it dropped leaves the list, the bar and the count.
 - Helper agents and background tasks that are not bound to a step are listed under the phases, one row each (a task's detail is `shell` or `monitor`, not a model and tool).
 - Marks: a green check for done, a blue dot for running, an empty ring for pending, a red `!` for an error and a gray square for stopped, so a stopped row never reads as one still waiting to start. A stopped row keeps the time it ran.
 
@@ -148,7 +148,7 @@ Then restart Claude Code or the desktop app.
 | --- | --- | --- |
 | `language` | `en` | Language of the bar, status texts and slash commands: `en` English, `tr` Turkish, `es` Spanish, `zh` Simplified Chinese, `ja` Japanese, `de` German, `ru` Russian, `fr` French, `pt` Brazilian Portuguese, `ko` Korean. An unknown value falls back to `en`. |
 | `reporting` | off | Layer 2: lets the model report its own plan and steps through the `progress` tool. |
-| `shimmer` | on | Calm opacity pulse on the active segment. Stays off under reduced motion. |
+| `shimmer` | on | Motion on the active segment: a gliding piece on the desktop, a calm pulse in the terminal. On the desktop it stays off under reduced motion. |
 | `showAgents` | on | Shows subagent rows, agent info on step rows, and the agent count. |
 | `usageMeters` | on | Usage meters (context, 5h, 7d) in a row above the progress bar, with a `compact` link from 70 % context. Also hides the skins mod's usage row. Off draws nothing and hides nothing. |
 | `hideTaskCard` | on | Hides the host's own task-list rows in the transcript (`update_plan`, `TodoWrite`, `TaskCreate`, `TaskUpdate`), since the bar shows the same progress. Errored calls and the expanded view (ctrl+o) still show them. |

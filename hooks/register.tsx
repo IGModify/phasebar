@@ -7,7 +7,7 @@ import type { TaskOutcome } from './background'
 import { loadContext, loadLimits, loadOverride, parseStored, persist, report, safely, saveContext, saveLimits, saveOverride, stripText, summaryLine, toolLabel } from './bridge'
 import { ROW_INSET } from './barSvg'
 import { MESSAGES } from './i18n'
-import { checkModelAction, checkModelPlan, dropStalled, progress, reduce } from './engine'
+import { checkModelAction, checkModelPlan, upgradeTask, progress, reduce } from './engine'
 import type { CoreEvent, CoreState, ListedAgent } from './engine'
 import { parsePlan } from './plan'
 import { applyTaskCalls, applyTaskListResult, readTaskCalls } from './taskList'
@@ -83,7 +83,7 @@ type Draft = CoreEvent extends infer E ? (E extends { at: number } ? Omit<E, 'at
  */
 async function readAtoms($: EngineInterface): Promise<CoreState> {
   // Sequential on purpose: the host's docs promise a subscription per `read` made while a render draws, and say nothing of concurrent reads.
-  const taskNow = dropStalled(await read($, task))
+  const taskNow = upgradeTask(await read($, task))
   const agentsNow = await read($, agents)
   const lastEventAtNow = await read($, lastEventAt)
   const activityNow = await read($, activity)
@@ -318,6 +318,8 @@ function dispatch($: EngineInterface, draft: Draft): Promise<void> {
  * reach the list through the `taskCalls` of its `Agent` result instead.
  */
 const MAIN_LIST_TOOLS: ReadonlySet<string> = new Set(['mcp__ccd_turn__update_plan', 'mcp__ccd_turn__wrap_up', 'TodoWrite', 'TaskCreate', 'TaskUpdate'])
+/** The tool a subagent delivers its report with. */
+const HANDBACK_TOOL = 'SubagentHandback'
 /** The task-list tools whose transcript row is the host's own card (wrap_up writes the recap, not the list, so it stays). */
 const TASK_CARD_TOOLS: ReadonlySet<string> = new Set([...MAIN_LIST_TOOLS].filter(tool => tool !== 'mcp__ccd_turn__wrap_up'))
 
@@ -379,6 +381,9 @@ async function stillWorking($: EngineInterface, agentId: string): Promise<boolea
 
 /** A missing or failing `$.agent.list` is reported once per load, not on every call. */
 let listErrorReported = false
+
+/** Subagents whose latest tool call is the hand-back: their report is raised from inside that call, while the engine still lists them as running. */
+const handedBack = new Set<string>()
 
 /**
  * Reads `$.agent.list()`. Alive = task status pending, running or paused (a subagent that ended is
@@ -541,6 +546,7 @@ export const register: Register = (on, options) => {
   chain = Promise.resolve()
   cache = null
   listErrorReported = false
+  handedBack.clear()
   sessionId = null
   lastWaiting = false
   doneTimer = null
@@ -651,6 +657,10 @@ export const register: Register = (on, options) => {
     const own = MAIN_LIST_TOOLS.has(e.tool) || e.tool === 'Agent' || e.tool === TOOL_FULL_NAME
     void safely($, 'tool.call', () => dispatch($, e.agentId === undefined ? { type: 'tool', label, ...(own ? { own } : {}) } : { type: 'tool', agentId: e.agentId, label }))
     if (needsPerson) void safely($, 'tool.call', () => dispatch($, { type: 'awaitingInput', on: true }))
+    if (e.agentId !== undefined) {
+      if (String(e.tool) === HANDBACK_TOOL) handedBack.add(e.agentId)
+      else handedBack.delete(e.agentId)
+    }
 
     const ran = await next(e).finally(async () => {
       if (needsPerson) await safely($, 'tool.call', () => dispatch($, { type: 'awaitingInput', on: false }))
@@ -741,10 +751,11 @@ export const register: Register = (on, options) => {
   // The host also reports a stop that leaves background work the agent owns running (an interim report: the run resumes
   // and reports again). No field of the report says so; the engine's list does. Such an agent stays running, and its later
   // final report settles it. A list that fails is recorded and the report counts as final, as it always did.
+  // A report handed back by the tool is the run's only one and comes before the engine ends the run, so the list is not asked.
   on('agent.report', async ($, e, next) => {
     const ran = await next(e)
     // `stillWorking` records its own failure; the report then goes on as final.
-    const interim = await stillWorking($, e.agentId).catch(() => false)
+    const interim = !handedBack.delete(e.agentId) && (await stillWorking($, e.agentId).catch(() => false))
     if (!interim) await safely($, 'agent.report', () => dispatch($, { type: 'report', agentId: e.agentId, status: e.status }))
 
     return ran

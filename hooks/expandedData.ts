@@ -19,12 +19,8 @@ export type StepLine = {
   id: string
   title: string
   mark: MarkKind
-  /** Drawn dim: a done step that a revision left out. */
-  faded: boolean
   /** "↻2" when more than one attempt claimed the step, else empty. */
   retry: string
-  /** "removed in revision" (in the language) for a step left out by a revision, else empty. */
-  removed: string
   /** "4 dk 12 sn", or empty when the step has not run. */
   duration: string
   /** New in a plan revision, not started yet and fresh: draw the "+" marker. */
@@ -134,16 +130,13 @@ function agentText(step: Step, agents: AgentRow[], lang: Lang): string {
 
 function stepLine(step: Step, now: number, agents: AgentRow[], lang: Lang): StepLine {
   const duration = unionMs(spansOf(step, now))
-  const removed = step.removedInRevision === true
   const stamp = step.addedInRevision
 
   return {
     id: step.id,
     title: clean(step.title),
     mark: stepMark(step),
-    faded: removed,
     retry: (step.attempts ?? 0) > 1 ? `↻${step.attempts}` : '',
-    removed: removed ? MESSAGES[lang].removedInRevision : '',
     duration: duration > 0 ? formatDuration(duration, lang) : '',
     added: stamp !== undefined && step.status === 'pending' && step.startedAt === undefined && now - stamp < ADDED_MARK_MS,
     agent: agentText(step, agents, lang),

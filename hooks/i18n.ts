@@ -32,8 +32,6 @@ export interface Messages {
   markAlt: Record<MarkWord, string>
   /** Alt text of the "+" mark of a step a plan revision added. */
   addedAlt: string
-  /** Tooltip and fixed text of a done step that a revision left out. */
-  removedInRevision: string
   /** Durations: all arguments are already-formatted numbers. */
   seconds: (s: string) => string
   minutesSeconds: (m: string, s: string) => string
@@ -101,7 +99,6 @@ const EN: Messages = {
   tasks: 'Tasks',
   markAlt: { done: 'done', active: 'running', pending: 'pending', error: 'error', stopped: 'stopped' },
   addedAlt: 'added in revision',
-  removedInRevision: 'removed in revision',
   seconds: s => `${s}s`,
   minutesSeconds: (m, s) => `${m}m ${s}s`,
   hoursMinutes: (h, m) => `${h}h ${m}m`,
@@ -149,7 +146,6 @@ const TR: Messages = {
   tasks: 'Görevler',
   markAlt: { done: 'bitti', active: 'çalışıyor', pending: 'bekliyor', error: 'hata', stopped: 'durduruldu' },
   addedAlt: 'revizyonda eklendi',
-  removedInRevision: 'revizyonda çıkarıldı',
   seconds: s => `${s}sn`,
   minutesSeconds: (m, s) => `${m}dk ${s}sn`,
   hoursMinutes: (h, m) => `${h}sa ${m}dk`,
@@ -197,7 +193,6 @@ const ES: Messages = {
   tasks: 'Tareas',
   markAlt: { done: 'hecho', active: 'en curso', pending: 'pendiente', error: 'error', stopped: 'detenido' },
   addedAlt: 'añadido en la revisión',
-  removedInRevision: 'quitado en la revisión',
   seconds: s => `${s}s`,
   minutesSeconds: (m, s) => `${m}min ${s}s`,
   hoursMinutes: (h, m) => `${h}h ${m}min`,
@@ -245,7 +240,6 @@ const ZH: Messages = {
   tasks: '任务',
   markAlt: { done: '已完成', active: '进行中', pending: '待处理', error: '错误', stopped: '已停止' },
   addedAlt: '修订中新增',
-  removedInRevision: '修订中已移除',
   seconds: s => `${s}秒`,
   minutesSeconds: (m, s) => `${m}分${s}秒`,
   hoursMinutes: (h, m) => `${h}小时${m}分`,
@@ -293,7 +287,6 @@ const JA: Messages = {
   tasks: 'タスク',
   markAlt: { done: '完了', active: '実行中', pending: '待機', error: 'エラー', stopped: '停止' },
   addedAlt: '改訂で追加',
-  removedInRevision: '改訂で削除',
   seconds: s => `${s}秒`,
   minutesSeconds: (m, s) => `${m}分${s}秒`,
   hoursMinutes: (h, m) => `${h}時間${m}分`,
@@ -341,7 +334,6 @@ const DE: Messages = {
   tasks: 'Aufgaben',
   markAlt: { done: 'fertig', active: 'läuft', pending: 'ausstehend', error: 'Fehler', stopped: 'gestoppt' },
   addedAlt: 'in der Überarbeitung hinzugefügt',
-  removedInRevision: 'in der Überarbeitung entfernt',
   seconds: s => `${s}Sek.`,
   minutesSeconds: (m, s) => `${m}Min. ${s}Sek.`,
   hoursMinutes: (h, m) => `${h}Std. ${m}Min.`,
@@ -389,7 +381,6 @@ const RU: Messages = {
   tasks: 'Задачи',
   markAlt: { done: 'готово', active: 'выполняется', pending: 'ожидает', error: 'ошибка', stopped: 'остановлено' },
   addedAlt: 'добавлено при пересмотре',
-  removedInRevision: 'убрано при пересмотре',
   seconds: s => `${s}с`,
   minutesSeconds: (m, s) => `${m}мин ${s}с`,
   hoursMinutes: (h, m) => `${h}ч ${m}мин`,
@@ -437,7 +428,6 @@ const FR: Messages = {
   tasks: 'Tâches',
   markAlt: { done: 'terminé', active: 'en cours', pending: 'en attente', error: 'erreur', stopped: 'arrêté' },
   addedAlt: 'ajoutée à la révision',
-  removedInRevision: 'retirée à la révision',
   seconds: s => `${s}s`,
   minutesSeconds: (m, s) => `${m}min ${s}s`,
   hoursMinutes: (h, m) => `${h}h ${m}min`,
@@ -485,7 +475,6 @@ const PT: Messages = {
   tasks: 'Tarefas',
   markAlt: { done: 'concluído', active: 'em andamento', pending: 'pendente', error: 'erro', stopped: 'parado' },
   addedAlt: 'adicionada na revisão',
-  removedInRevision: 'removida na revisão',
   seconds: s => `${s}s`,
   minutesSeconds: (m, s) => `${m}min ${s}s`,
   hoursMinutes: (h, m) => `${h}h ${m}min`,
@@ -533,7 +522,6 @@ const KO: Messages = {
   tasks: '작업',
   markAlt: { done: '완료', active: '진행 중', pending: '대기', error: '오류', stopped: '중지됨' },
   addedAlt: '수정 시 추가됨',
-  removedInRevision: '수정 시 제거됨',
   seconds: s => `${s}초`,
   minutesSeconds: (m, s) => `${m}분 ${s}초`,
   hoursMinutes: (h, m) => `${h}시간 ${m}분`,

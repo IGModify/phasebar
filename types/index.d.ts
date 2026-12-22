@@ -30,8 +30,6 @@ export type Step = {
   /** Number of agents that claimed this step. */
   attempts?: number
   attemptLog?: Attempt[]
-  /** Done step that a later plan revision left out; kept so progress never drops. */
-  removedInRevision?: boolean
   /** Timestamp: the step is new in a merged plan revision (set on merge only, never on replace). */
   addedInRevision?: number
 }

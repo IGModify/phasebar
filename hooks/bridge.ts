@@ -1,7 +1,7 @@
 import type { EngineInterface } from 'claude-code'
 
 import type { AgentRow, Task } from '../types'
-import { activeStep, dropStalled, nextOpenStep, progress } from './engine'
+import { activeStep, upgradeTask, nextOpenStep, progress } from './engine'
 import type { CoreState } from './engine'
 import { runningAgentsText, runningCountText } from './expandedData'
 import { MESSAGES } from './i18n'
@@ -129,7 +129,7 @@ export function parseStored(value: unknown): CoreState | null {
   if (!isCoreShape(value)) return null
   const rec = value as CoreState
 
-  const state: CoreState = { task: dropStalled(rec.task), agents: rec.agents, lastEventAt: rec.lastEventAt, activity: typeof rec.activity === 'string' ? rec.activity : null }
+  const state: CoreState = { task: upgradeTask(rec.task), agents: rec.agents, lastEventAt: rec.lastEventAt, activity: typeof rec.activity === 'string' ? rec.activity : null }
   const list = parseStoredList(rec.taskList)
   if (list !== null) state.taskList = list
   if (typeof rec.turnStartedAt === 'number' && rec.turnStartedAt > 0) state.turnStartedAt = rec.turnStartedAt

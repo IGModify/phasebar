@@ -262,15 +262,25 @@ function withoutOverlay(task: Task, key: 'awaiting' | 'turnEnd'): Task {
   return copy
 }
 
-/** A stored task from before the stalled state existed: 'stalled' (status or flag) is running now. Anything else is untouched. */
-export function dropStalled(task: Task | null): Task | null {
+/**
+ * A stored task as this version knows it; an up-to-date one is returned untouched. 'stalled' (status or flag) is running now,
+ * and the done steps an older version kept, flagged, after a revision left them out are gone.
+ */
+export function upgradeTask(task: Task | null): Task | null {
   if (task === null) return null
   const old = task as { status: string; stalled?: unknown }
-  if (old.status !== 'stalled' && !('stalled' in old)) return task
-  const { stalled: _stalled, ...rest } = old
-  void _stalled
+  let out = task
+  if (old.status === 'stalled' || 'stalled' in old) {
+    const { stalled: _stalled, ...rest } = old
+    void _stalled
+    out = { ...(rest as unknown as Task), status: old.status === 'stalled' ? 'running' : task.status }
+  }
+  if (!allSteps(out).some(step => 'removedInRevision' in step)) return out
+  const phases = out.phases
+    .map(phase => ({ ...phase, steps: phase.steps.filter(step => !('removedInRevision' in step)) }))
+    .filter(phase => phase.steps.length > 0)
 
-  return { ...(rest as unknown as Task), status: old.status === 'stalled' ? 'running' : task.status }
+  return { ...out, phases }
 }
 
 /**
@@ -330,8 +340,8 @@ function sharesTitle(task: Task, plan: ParsedPlan): boolean {
 
 // Revision: phases and order come from the new plan. A new step whose normalized title matches an
 // old one (each old step used at most once, first come first served) keeps that old step whole,
-// including its id. Unmatched new steps get fresh ids; unmatched old steps are dropped, so
-// done steps are kept (see below) so done/total only drops when steps were added.
+// including its id. Unmatched new steps get fresh ids; unmatched old steps are dropped, done ones too: the bar, the list and
+// the count show the current plan only. The finished agents of a dropped done step go with it.
 function revise(task: Task, agents: AgentRow[], plan: ParsedPlan, at: number): { task: Task; agents: AgentRow[] } {
   const pool = allSteps(task)
   const used = new Set(pool.map(step => step.id))
@@ -347,11 +357,8 @@ function revise(task: Task, agents: AgentRow[], plan: ParsedPlan, at: number): {
       if (old) {
         taken.add(old.id)
         kept.add(old.id)
-        if (old.removedInRevision === undefined) return old
-        const { removedInRevision: _r, ...revived } = old
-        void _r
 
-        return revived
+        return old
       }
       added++
       let id = `p${p}s${s}`
@@ -362,32 +369,11 @@ function revise(task: Task, agents: AgentRow[], plan: ParsedPlan, at: number): {
     }),
   }))
 
-  // Old done steps absent from the new plan stay as done + removedInRevision, placed right after
-  // the nearest earlier old step that is already placed (matched, or a kept one placed before it);
-  // with no such step they go to the start of the first phase. Other absent old steps are dropped.
-  const placed = new Set(kept)
-  pool.forEach((old, i) => {
-    if (kept.has(old.id) || old.status !== 'done') return
-    const flagged: Step = { ...old, removedInRevision: true }
-    let anchor: string | undefined
-    for (let j = i - 1; j >= 0; j--) {
-      const before = pool[j]
-      if (before !== undefined && placed.has(before.id)) {
-        anchor = before.id
-        break
-      }
-    }
-    const target = anchor === undefined ? undefined : phases.find(phase => phase.steps.some(step => step.id === anchor))
-    if (target !== undefined) target.steps.splice(target.steps.findIndex(step => step.id === anchor) + 1, 0, flagged)
-    else phases[0]?.steps.unshift(flagged)
-    placed.add(old.id)
-    kept.add(old.id)
-  })
-
   const next: Task = { ...task, phases }
   if (added > 0) next.addedBadge = { count: added, at }
   else delete next.addedBadge
-  const nextAgents = agents.map(agent => {
+  const goneDone = new Set(pool.filter(step => step.status === 'done' && !kept.has(step.id)).map(step => step.id))
+  const nextAgents = agents.filter(agent => agent.status === 'running' || agent.stepId === undefined || !goneDone.has(agent.stepId)).map(agent => {
     if (agent.stepId === undefined || kept.has(agent.stepId)) return agent
     const { stepId: _dropped, ...rest } = agent
     void _dropped
@@ -411,7 +397,7 @@ function listPlan(list: TaskListState, fallback: string): ParsedPlan {
 }
 
 /**
- * Brings the steps' statuses in line with the list, item by item (steps in list order; flagged leftovers skipped).
+ * Brings the steps' statuses in line with the list, item by item (steps in list order).
  * A done step stays done. Active starts a main-session attempt, done closes it. Pending takes an active step back only
  * when no sub-agent is still running on it.
  */
@@ -420,7 +406,6 @@ function applyListStatuses(task: Task, list: TaskListState, at: number): Task {
   let index = 0
 
   return mapSteps(task, step => {
-    if (step.removedInRevision === true) return step
     const item = items[index]
     index += 1
     if (item === undefined || step.status === 'done') return step
@@ -485,7 +470,7 @@ function pickStep(task: Task, description: string, byOrder = true): Claim | null
   // A task-list task: the one active step is what the model is working on and delegating, so the agent joins it.
   // No active step or several: unbound (its own segment). Never a pending or done step.
   if (task.source === 'taskList') {
-    const active = steps.filter(step => step.status === 'active' && step.removedInRevision !== true)
+    const active = steps.filter(step => step.status === 'active')
     const only = active.length === 1 ? active[0] : undefined
 
     return only === undefined ? null : { step: only, mode: 'active' }
@@ -514,7 +499,7 @@ function onResume(state: CoreState, row: AgentRow, event: Extract<CoreEvent, { t
   let task = state.task
   const stepId = row.stepId
   if (stepId !== undefined) {
-    const bound = task === null ? undefined : allSteps(task).find(step => step.id === stepId && step.removedInRevision !== true)
+    const bound = task === null ? undefined : allSteps(task).find(step => step.id === stepId)
     if (task === null || bound === undefined) {
       delete resumed.stepId
     } else if (task.status !== 'done') {
@@ -620,7 +605,11 @@ function onReport(state: CoreState, event: Extract<CoreEvent, { type: 'report' }
       const updated: Step = { ...step, attemptLog }
       // A background task ending is not its step's outcome: the step keeps what the model reports (only the attempt closes).
       if (step.status === 'done' || row.taskKind !== undefined) return updated
-      if (event.status === 'completed') return { ...updated, status: 'done', endedAt: event.at }
+      // The step is done with its last agent: while another one still works on it, it stays active. Finishing also
+      // closes the main session's attempt, whose time would otherwise go on counting on a finished step.
+      if (event.status === 'completed') {
+        return attemptLog.some(a => a.status === 'running' && a.agentId !== MAIN_AGENT) ? updated : closeStep(updated, 'done', event.at)
+      }
       // A failed attempt only errors the step when no other attempt is still running.
       const otherRunning = attemptLog.some(a => a.status === 'running')
 
@@ -665,7 +654,7 @@ export function checkModelAction(task: Task | null, action: ModelAction): string
   if (action.kind !== 'set') return null
   const step = findStep(task, action.step)
   if (step === null) return 'error: unknown step'
-  // A done step stays done: the fill never goes back (only a revision that adds steps lowers it).
+  // A done step stays done: the fill never goes back (only a revision that adds steps or leaves done ones out lowers it).
   if (step.status === 'done' && action.status !== 'done') return 'error: step already done'
 
   return null

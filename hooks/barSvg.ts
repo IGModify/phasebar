@@ -4,7 +4,7 @@ import { escapeXml, formatDuration } from './format'
 import { MESSAGES } from './i18n'
 import type { Lang } from './i18n'
 
-// Pure drawing of the step bar as one SVG document (no scripts; one CSS opacity pulse and <title> only).
+// Pure drawing of the step bar as one SVG document (no scripts; one CSS motion on running work and <title> only).
 // One flat segment per step: 3 px tall, 2 px between steps of a phase, 6 px between phases. Colour only says state.
 
 export type BarTheme = 'light' | 'dark' | 'auto'
@@ -14,7 +14,7 @@ export type BarOptions = {
   width: number
   /** 'auto' emits the light palette plus a `prefers-color-scheme: dark` override. */
   theme: BarTheme
-  /** A calm opacity pulse on the active segment while the task runs; off draws it still. */
+  /** A short piece gliding along the active segment while the task runs (a narrow segment pulses instead); off draws it still. */
   shimmer: boolean
   /** The time the bar is drawn at (step durations in the tooltips). */
   now: number
@@ -48,6 +48,12 @@ export const MIN_BAR_PX = 120
 export const SEGMENT_RADIUS = 1
 const PULSE_SECONDS = 1.4
 const PULSE_CALM_SECONDS = 2.4
+/** Narrowest running segment a piece glides along; in a narrower one the travel is too short to read, so it pulses. */
+export const GLIDE_MIN_PX = 14
+/** The gliding piece's share of its segment. */
+const GLIDE_SHARE = 0.4
+const GLIDE_SECONDS = 1.8
+const GLIDE_CALM_SECONDS = 2.6
 
 export type Palette = {
   /** Pending steps: the faint hairline. */
@@ -177,10 +183,11 @@ export function vars(palette: Palette): string {
 
 function stepTitle(step: Step, now: number, lang: Lang): string {
   const parts = [escapeXml(step.title)]
-  if (step.removedInRevision === true) parts.push(MESSAGES[lang].removedInRevision)
   // A running step's time grows every second; in the tooltip it would change the SVG source on each clock tick, the
   // host would swap the drawing and its CSS motion would restart. The row's elapsed text carries the live time.
-  const duration = step.status === 'active' ? 0 : stepDurationMs(step, now)
+  // The same holds for a finished step an agent still works on (its attempt is open).
+  const counting = step.status === 'active' || (step.attemptLog ?? []).some(attempt => attempt.endedAt === undefined)
+  const duration = counting ? 0 : stepDurationMs(step, now)
   if (duration > 0) parts.push(formatDuration(duration, lang))
   if ((step.attempts ?? 0) > 1) parts.push(`↻${step.attempts}`)
 
@@ -211,11 +218,28 @@ function styleSheet(p: string, theme: BarTheme, motion = true): string {
     ...(motion ? [`.${p} .pu{animation:${p}pu ${PULSE_SECONDS}s ease-in-out infinite}`,
     `.${p} .pu.sl{animation-duration:${PULSE_CALM_SECONDS}s}`,
     `@keyframes ${p}pu{0%,100%{opacity:1}50%{opacity:.45}}`,
-    // Reduce motion: the pulse is off, the bar is still.
-    `@media (prefers-reduced-motion:reduce){.${p} .pu{animation:none}}`] : []),
+    `.${p} .lo{opacity:.35}`,
+    `.${p} .mv{fill:var(--ac);transform-box:fill-box;animation:${p}mv ${GLIDE_SECONDS}s ease-in-out infinite}`,
+    `.${p} .mv.sl{animation-duration:${GLIDE_CALM_SECONDS}s}`,
+    // From just before the segment to just past it, in shares of the piece's own width.
+    `@keyframes ${p}mv{from{transform:translateX(-100%)}to{transform:translateX(${fmt(100 / GLIDE_SHARE)}%)}}`,
+    // Reduce motion: no pulse and no gliding piece, the segment is still and full.
+    `@media (prefers-reduced-motion:reduce){.${p} .pu{animation:none}.${p} .lo{opacity:1}.${p} .mv{display:none}}`] : []),
   ]
     .filter(line => line !== '')
     .join('')
+}
+
+/** A running segment in motion: a faint full segment with a short piece gliding along it (cut at its edges), or a pulse when it is too narrow. */
+function runningSegment(x: number, y: string, width: number, calm: boolean): string {
+  const slow = calm ? ' sl' : ''
+  const box = `y="${y}" width="${width}" height="${SEGMENT_HEIGHT}"`
+  if (width < GLIDE_MIN_PX) return `<rect class="sa pu${slow}" x="${x}" ${box} rx="${SEGMENT_RADIUS}"/>`
+
+  return (
+    `<rect class="sa lo" x="${x}" ${box} rx="${SEGMENT_RADIUS}"/>` +
+    `<svg x="${x}" ${box}><rect class="mv${slow}" x="0" y="0" width="${fmt(width * GLIDE_SHARE)}" height="${SEGMENT_HEIGHT}" rx="${SEGMENT_RADIUS}"/></svg>`
+  )
 }
 
 function document(p: string, width: number, height: number, body: string, css: string, title = ''): string {
@@ -259,12 +283,14 @@ export function barSvg(task: Task, opts: BarOptions): string {
 
   if (layout.segments.length === 0) {
     const live = opts.live === true
-    const pulse = live && opts.shimmer ? ' pu sl' : ''
     const strip = stripWidth(opts.width)
     // Running work: the active tone (blue), the same as an active step. Idle: the neutral gray strip.
+    const line =
+      live && opts.shimmer
+        ? runningSegment(0, y, strip, true)
+        : `<rect class="${live ? 'sa' : 'ac'}" x="0" y="${y}" width="${strip}" height="${SEGMENT_HEIGHT}" rx="${SEGMENT_RADIUS}"${live ? '' : ' opacity=".5"'}/>`
     const body =
-      `<rect class="t" x="0" y="${y}" width="${strip}" height="${SEGMENT_HEIGHT}" rx="${SEGMENT_RADIUS}"/>` +
-      `<rect class="${live ? 'sa' : 'ac'}${pulse}" x="0" y="${y}" width="${strip}" height="${SEGMENT_HEIGHT}" rx="${SEGMENT_RADIUS}"${live ? '' : ' opacity=".5"'}/>`
+      `<rect class="t" x="0" y="${y}" width="${strip}" height="${SEGMENT_HEIGHT}" rx="${SEGMENT_RADIUS}"/>` + line
 
     return document(p, strip, BAR_HEIGHT, body, styleSheet(p, opts.theme), opts.title)
   }
@@ -282,18 +308,19 @@ export function barSvg(task: Task, opts: BarOptions): string {
       body += `<g><title>${escapeXml(segment.phaseTitle)}</title>`
     }
     const tone = tones.get(segment.step.id) ?? 'pending'
-    const pulse = pulsing && tone === 'active' ? ` pu${task.calm === true ? ' sl' : ''}` : ''
-    const faded = segment.step.removedInRevision === true ? ' opacity=".45"' : ''
     // Whole pixels too: each edge rounds on its own, so gaps stay 2 px / 6 px and nothing blurs.
     const left = Math.round(segment.x)
-    const x = String(left)
-    const w = String(Math.max(Math.round(segment.x + segment.width) - left, 1))
+    const w = Math.max(Math.round(segment.x + segment.width) - left, 1)
+    const drawn =
+      pulsing && tone === 'active'
+        ? runningSegment(left, y, w, task.calm === true)
+        : `<rect class="${TONE_CLASS[tone]}" x="${left}" y="${y}" width="${w}" height="${SEGMENT_HEIGHT}" rx="${SEGMENT_RADIUS}"/>`
     const hitLeft = Math.max(left - HIT_REACH, 0)
     const hitX = String(hitLeft)
     const hitW = String(Math.round(segment.x + segment.width) + HIT_REACH - hitLeft)
     body +=
       `<g><title>${stepTitle(segment.step, opts.now, lang)}</title>` +
-      `<rect class="${TONE_CLASS[tone]}${pulse}"${faded} x="${x}" y="${y}" width="${w}" height="${SEGMENT_HEIGHT}" rx="${SEGMENT_RADIUS}"/>` +
+      drawn +
       `<rect fill="#000" fill-opacity="0" x="${hitX}" y="0" width="${hitW}" height="${BAR_HEIGHT}"/></g>`
   })
   body += '</g>'
