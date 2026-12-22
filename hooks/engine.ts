@@ -65,7 +65,8 @@ export type CoreEvent =
   | { type: 'mainModel'; model: string; at: number }
   /** `listed`: the engine's own agent list; a running one the state lacks is added, a running row it shows ended is settled by it. */
   | { type: 'restore'; at: number; alive: string[]; resumed: boolean; listed?: ListedAgent[] }
-  | { type: 'clear'; at: number }
+  /** `isDismissal`: a finished bar leaving by itself, which keeps the rows still running; the person's own clear drops them all. */
+  | { type: 'clear'; isDismissal?: boolean; at: number }
   /** The engine's list of tasks still in flight at a turn's end: a running one the state lacks is added, a running row it no longer lists is settled as stopped. */
   | { type: 'bgTasks'; tasks: ListedTask[]; at: number }
   | { type: 'modelStep'; action: ModelAction; at: number }
@@ -229,9 +230,12 @@ export function agentStep(agent: AgentRow): Step {
   return { id: `agent:${agent.agentId}`, title: agent.description, status: AGENT_STEP_STATUS[agent.status], startedAt: agent.startedAt, ...(agent.endedAt === undefined ? {} : { endedAt: agent.endedAt }) }
 }
 
-/** Agent rows that draw an extra bar segment: started during this task and bound to no step, in start order. */
+/**
+ * Agent rows that draw an extra bar segment: bound to no step, in start order. A background task from before this task
+ * (a dev server) is a row of the list only: it may never end, so its segment would keep the bar from ever filling.
+ */
 export function segmentAgents(task: Task, agents: AgentRow[]): AgentRow[] {
-  return agents.filter(agent => agent.stepId === undefined && agent.startedAt >= task.startedAt).sort((x, y) => x.startedAt - y.startedAt)
+  return agents.filter(agent => agent.stepId === undefined && (agent.taskKind === undefined || agent.startedAt >= task.startedAt)).sort((x, y) => x.startedAt - y.startedAt)
 }
 
 /**
@@ -253,6 +257,18 @@ function withoutTool(row: AgentRow): AgentRow {
   void _dropped
 
   return rest
+}
+
+/** The rows that outlive their task: the ones still running, bound to no step of it any more. */
+function carriedOver(agents: AgentRow[]): AgentRow[] {
+  return agents
+    .filter(agent => agent.status === 'running')
+    .map(agent => {
+      const { stepId: _step, ...rest } = agent
+      void _step
+
+      return rest
+    })
 }
 
 function withoutOverlay(task: Task, key: 'awaiting' | 'turnEnd'): Task {
@@ -426,7 +442,7 @@ function onTaskList(state: CoreState, event: Extract<CoreEvent, { type: 'taskLis
     const bare: CoreState = { ...state, taskList: null }
     if (task === null || task.source !== 'taskList' || task.status === 'done') return bare
 
-    return { ...bare, task: null, agents: [], activity: null }
+    return { ...bare, task: null, agents: carriedOver(state.agents), activity: null }
   }
   if (task !== null && task.source === 'taskList' && task.status === 'done' && sameList(state.taskList, list)) return state
 
@@ -436,7 +452,7 @@ function onTaskList(state: CoreState, event: Extract<CoreEvent, { type: 'taskLis
     const revised = revise(task, state.agents, plan, event.at)
     next = { task: { ...revised.task, title: plan.fullTitle }, agents: revised.agents }
   } else {
-    next = { task: newTask(plan, event.at), agents: [] }
+    next = { task: newTask(plan, event.at), agents: carriedOver(state.agents) }
   }
   const built = applyListStatuses({ ...next.task, source: 'taskList' }, list, event.at)
 
@@ -450,8 +466,8 @@ function onPlan(state: CoreState, event: Extract<CoreEvent, { type: 'plan' }>): 
 
     return { ...state, ...revised, activity: null }
   }
-  // Otherwise the new plan replaces the task: steps, agents and overlays are dropped.
-  return { ...state, task: newTask(event.plan, event.at), agents: [], activity: null }
+  // Otherwise the new plan replaces the task: steps, finished agents and overlays are dropped.
+  return { ...state, task: newTask(event.plan, event.at), agents: carriedOver(state.agents), activity: null }
 }
 
 type Claim = { step: Step; mode: 'title' | 'order' | 'active' }
@@ -605,6 +621,8 @@ function onReport(state: CoreState, event: Extract<CoreEvent, { type: 'report' }
       const updated: Step = { ...step, attemptLog }
       // A background task ending is not its step's outcome: the step keeps what the model reports (only the attempt closes).
       if (step.status === 'done' || row.taskKind !== undefined) return updated
+      // A task list says itself when its item is done: a helper ending is not that. Only an agent named as the item is its worker.
+      if (event.status === 'completed' && state.task?.source === 'taskList' && normalizeTitle(row.description) !== normalizeTitle(step.title)) return updated
       // The step is done with its last agent: while another one still works on it, it stays active. Finishing also
       // closes the main session's attempt, whose time would otherwise go on counting on a finished step.
       if (event.status === 'completed') {
@@ -727,13 +745,13 @@ function onModelStep(state: CoreState, event: Extract<CoreEvent, { type: 'modelS
   return task === before ? state : { ...state, task }
 }
 
-/** Drops the task, its agents and the list (what `clear` does), keeping the rest of the state. */
-function dropTask(state: CoreState): CoreState {
+/** Drops the task, its agents and the list, keeping the rest of the state. Rows still running stay, unless `all` (the person's own clear). */
+function dropTask(state: CoreState, all = false): CoreState {
   const { earlyReports: _drop, taskList: _list, ...bare } = state
   void _drop
   void _list
 
-  return { ...bare, task: null, agents: [], activity: null }
+  return { ...bare, task: null, agents: all ? [] : carriedOver(state.agents), activity: null }
 }
 
 function onTool(state: CoreState, event: Extract<CoreEvent, { type: 'tool' }>): CoreState {
@@ -894,7 +912,7 @@ function apply(state: CoreState, event: CoreEvent): CoreState {
     case 'bgTasks':
       return onBgTasks(state, event)
     case 'clear':
-      return dropTask(state)
+      return dropTask(state, event.isDismissal !== true)
     case 'mainModel':
       return event.model === state.mainModel ? state : { ...state, mainModel: event.model }
     case 'modelStep':

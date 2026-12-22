@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderElement, RenderInput, Timer } from 'claude-code'
 
 import type { AgentRow, EarlyReport, Task } from '../types'
-import { endedTasks, inFlightTasks, startedTask, stoppedTaskId } from './background'
+import { endedTasks, inFlightTasks, queuedEnds, startedTask, stoppedTaskId } from './background'
 import type { TaskOutcome } from './background'
 import { loadContext, loadLimits, loadOverride, parseStored, persist, report, safely, saveContext, saveLimits, saveOverride, stripText, summaryLine, toolLabel } from './bridge'
 import { ROW_INSET } from './barSvg'
@@ -256,7 +256,7 @@ function dismissDone($: EngineInterface): void {
   void safely($, 'done', () =>
     enqueue(async () => {
       if ((await readCore($)).task?.status !== 'done') return
-      await dispatchNow($, { type: 'clear' })
+      await dispatchNow($, { type: 'clear', isDismissal: true })
     }),
   )
 }
@@ -771,6 +771,19 @@ export const register: Register = (on, options) => {
     }
 
     return next(e)
+  })
+
+  // The engine queues a task's end as a row the moment it happens, whoever started the task. For a task a subagent
+  // started this is the only sign: its notification goes to that agent and raises no prompt here.
+  on('session.append', { door: 'queue' }, async ($, e, next) => {
+    const ran = await next(e)
+    if (e.origin.kind === 'engine') {
+      await safely($, 'queued notification', async () => {
+        for (const ended of queuedEnds(e.message)) await settleTask($, ended.id, ended.outcome)
+      })
+    }
+
+    return ran
   })
 
   // The Stop hook's input lists the background work still in flight: the one list of tasks the engine gives a mod.

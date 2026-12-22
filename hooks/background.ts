@@ -92,6 +92,14 @@ export function endedTasks(text: string): { id: string; outcome: TaskOutcome }[]
   return ended
 }
 
+/** The ended tasks of a queued conversation row: only its text blocks that are a notification themselves, not text that quotes one. */
+export function queuedEnds(message: unknown): { id: string; outcome: TaskOutcome }[] {
+  const content = field(message, 'content')
+  const texts = Array.isArray(content) ? (content as unknown[]).map(block => str(field(block, 'text'))) : [str(content)]
+
+  return texts.flatMap(text => (text !== undefined && text.trimStart().startsWith('<task-notification>') ? endedTasks(text) : []))
+}
+
 const IN_FLIGHT: ReadonlySet<string> = new Set(['running', 'pending'])
 
 /**
