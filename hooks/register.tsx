@@ -7,7 +7,7 @@ import type { TaskOutcome } from './background'
 import { activityLabel, loadContext, loadLimits, loadOverride, parseStored, persist, report, safely, saveContext, saveLimits, saveOverride, stripText, summaryLine, toolLabel } from './bridge'
 import { ROW_INSET } from './barSvg'
 import { MESSAGES } from './i18n'
-import { checkModelAction, checkModelPlan, upgradeTask, progress, reduce } from './engine'
+import { checkModelAction, checkModelPlan, upgradeTask, progress, reduce, runsAgent } from './engine'
 import type { CoreEvent, CoreState, ListedAgent } from './engine'
 import { parsePlan } from './plan'
 import { applyTaskCalls, applyTaskListResult, readTaskCalls } from './taskList'
@@ -313,20 +313,23 @@ function dispatch($: EngineInterface, draft: Draft): Promise<void> {
   return enqueue(() => dispatchNow($, draft))
 }
 
+/** The desktop app's end-of-turn tool: it checks the whole list off. */
+const WRAP_UP_TOOL = 'mcp__ccd_turn__wrap_up'
 /**
  * The task tools that change the session's list from the main session. A sub-agent's TaskCreate and TaskUpdate
  * reach the list through the `taskCalls` of its `Agent` result instead.
  */
-const MAIN_LIST_TOOLS: ReadonlySet<string> = new Set(['mcp__ccd_turn__update_plan', 'mcp__ccd_turn__wrap_up', 'TodoWrite', 'TaskCreate', 'TaskUpdate'])
+const MAIN_LIST_TOOLS: ReadonlySet<string> = new Set(['mcp__ccd_turn__update_plan', WRAP_UP_TOOL, 'TodoWrite', 'TaskCreate', 'TaskUpdate'])
 /** The tool a subagent delivers its report with. */
 const HANDBACK_TOOL = 'SubagentHandback'
 /** The task-list tools whose transcript row is the host's own card (wrap_up writes the recap, not the list, so it stays). */
-const TASK_CARD_TOOLS: ReadonlySet<string> = new Set([...MAIN_LIST_TOOLS].filter(tool => tool !== 'mcp__ccd_turn__wrap_up'))
+const TASK_CARD_TOOLS: ReadonlySet<string> = new Set([...MAIN_LIST_TOOLS].filter(tool => tool !== WRAP_UP_TOOL))
 
 /** Reads the list inside the chain, so two quick task calls never work from the same stale list, and dispatches the result. */
-function applyToList($: EngineInterface, compute: (prev: TaskListState | null) => TaskListUpdate): Promise<void> {
+function applyToList($: EngineInterface, compute: (prev: TaskListState | null, core: CoreState) => TaskListUpdate): Promise<void> {
   return enqueue(async () => {
-    const next = compute((await readCore($)).taskList ?? null)
+    const core = await readCore($)
+    const next = compute(core.taskList ?? null, core)
     if (next === 'unchanged') return
     await dispatchNow($, { type: 'taskList', list: next, fallbackTitle: MESSAGES[settings.lang].tasks })
   })
@@ -682,7 +685,10 @@ export const register: Register = (on, options) => {
         const { tool: _tool, agentId: _agent, ...input } = e as Record<string, unknown>
         void _tool
         void _agent
-        await safely($, 'taskList', () => applyToList($, prev => applyTaskListResult(prev, tool, input, ran.result)))
+        // A turn that wraps up while a subagent still works is only a pause: the app's own card keeps the list open, and so does the bar.
+        await safely($, 'taskList', () =>
+          applyToList($, (prev, core) => (tool === WRAP_UP_TOOL && runsAgent(core.agents) ? 'unchanged' : applyTaskListResult(prev, tool, input, ran.result))),
+        )
       } else if (tool === 'Agent') {
         const calls = readTaskCalls(ran.result)
         if (calls.length > 0) await safely($, 'taskList', () => applyToList($, prev => applyTaskCalls(prev, calls)))

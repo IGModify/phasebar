@@ -11,7 +11,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-2F6FEB?style=flat-square)](LICENSE)
 [![Claude Code mod](https://img.shields.io/badge/Claude%20Code-mod-555?style=flat-square)](#install)
-[![Version 0.5.11](https://img.shields.io/badge/version-0.5.11-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
+[![Version 0.5.12](https://img.shields.io/badge/version-0.5.12-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
 
 </div>
 
@@ -22,7 +22,7 @@ Claude Code's built-in task card is a static list inside the transcript, and it 
 ## Features
 
 - **Phases and steps.** Task list items become steps; in an approved plan, headings become phases and bullets become steps. Each step is one flat 3 px segment, with a wider gap between phases and a muted `done/total` count (for example `2/4`) on the right.
-- **Subagents on steps.** A subagent works on a step when its description equals the step title, or when it starts while one task-list step is active. On a task list the step finishes when the list says so, or when an agent named as the step reports; a helper that ends leaves it active. A subagent resumed by a follow-up message picks its step up again. Any other subagent adds its own segment after the steps, and the `done/total` count includes it.
+- **Subagents on steps.** A subagent works on a step when its description equals the step title, or when it starts while one task-list step is active. On a task list the step finishes when the list says so (a turn Claude wraps up while a subagent still works leaves the list open), or when an agent named as the step reports; a helper that ends leaves it active. A subagent resumed by a follow-up message picks its step up again. Any other subagent adds its own segment after the steps, and the `done/total` count includes it.
 - **Background tasks.** A shell command that runs in the background (`run_in_background`, or moved there with Ctrl+B) and a Monitor are tracked like subagents: one row in the expanded list (the task's description, else its command; the detail says `shell` or `monitor`) and one segment in the bar, blue while it runs, green when it finishes, red when it fails, faint when it is stopped. They bind to a step by the same rules as subagents, except that a plan step is never claimed by order. One still running when the bar leaves or a new list starts keeps its row and its time (without a segment in the new bar).
 - **Models and time.** Shows the main session's model and each agent's model, and elapsed time that counts up every second while work runs (the clock stops when nothing runs, so an idle session costs nothing).
 - **Usage meters.** One thin row above the bar shows how full the context is and how much of the 5 hour and 7 day plan limits is used, as flat 3 px tracks with `NN% label`, set off from the progress row by a faint hairline (see [Usage meters](#usage-meters)).
