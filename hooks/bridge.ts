@@ -94,6 +94,18 @@ export function toolLabel(tool: string, hints: { filePath?: unknown; command?: u
   return label.length > 40 ? `${label.slice(0, 39)}…` : label
 }
 
+/** The tools whose call carries the model's own short `description` of what it does. */
+const DESCRIBED_TOOLS: ReadonlySet<string> = new Set(['Bash', 'PowerShell', 'Monitor', 'Agent'])
+const ACTIVITY_CAP = 100
+
+/** What the main session is doing, for the strip's title: the call's own description ("List project files"), else the tool label. */
+export function activityLabel(tool: string, hints: { filePath?: unknown; command?: unknown; description?: unknown }): string {
+  const text = DESCRIBED_TOOLS.has(tool) && typeof hints.description === 'string' ? hints.description.replace(CONTROL, ' ').replace(/\s+/g, ' ').trim() : ''
+  if (text === '') return toolLabel(tool, hints)
+
+  return text.length > ACTIVITY_CAP ? `${text.slice(0, ACTIVITY_CAP - 1)}…` : text
+}
+
 function isCoreShape(value: unknown): value is CoreState {
   if (typeof value !== 'object' || value === null) return false
   const rec = value as Record<string, unknown>

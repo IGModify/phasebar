@@ -4,7 +4,7 @@ import type { EngineInterface, Register, RenderElement, RenderInput, Timer } fro
 import type { AgentRow, EarlyReport, Task } from '../types'
 import { endedTasks, inFlightTasks, queuedEnds, startedTask, stoppedTaskId } from './background'
 import type { TaskOutcome } from './background'
-import { loadContext, loadLimits, loadOverride, parseStored, persist, report, safely, saveContext, saveLimits, saveOverride, stripText, summaryLine, toolLabel } from './bridge'
+import { activityLabel, loadContext, loadLimits, loadOverride, parseStored, persist, report, safely, saveContext, saveLimits, saveOverride, stripText, summaryLine, toolLabel } from './bridge'
 import { ROW_INSET } from './barSvg'
 import { MESSAGES } from './i18n'
 import { checkModelAction, checkModelPlan, upgradeTask, progress, reduce } from './engine'
@@ -651,7 +651,9 @@ export const register: Register = (on, options) => {
 
   on('tool.call', async ($, e, next) => {
     const needsPerson = e.tool === 'AskUserQuestion' || e.tool === 'ExitPlanMode'
-    const label = toolLabel(e.tool, { filePath: Reflect.get(e, 'file_path'), command: Reflect.get(e, 'command') })
+    const hints = { filePath: Reflect.get(e, 'file_path'), command: Reflect.get(e, 'command'), description: Reflect.get(e, 'description') }
+    // The strip's title has the room for a sentence; an agent's row writes its tool next to the model, so it keeps the short label.
+    const label = e.agentId === undefined ? activityLabel(e.tool, hints) : toolLabel(e.tool, hints)
     // Fire and forget: the tool call never waits on the mod. Both dispatches are queued here, before
     // `next` runs, so the "waiting" flag is always on the chain ahead of the "no longer waiting" one below.
     const own = MAIN_LIST_TOOLS.has(e.tool) || e.tool === 'Agent' || e.tool === TOOL_FULL_NAME
