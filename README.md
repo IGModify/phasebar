@@ -11,7 +11,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-2F6FEB?style=flat-square)](LICENSE)
 [![Claude Code mod](https://img.shields.io/badge/Claude%20Code-mod-555?style=flat-square)](#install)
-[![Version 0.5.12](https://img.shields.io/badge/version-0.5.12-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
+[![Version 0.5.13](https://img.shields.io/badge/version-0.5.13-555?style=flat-square)](https://github.com/IGModify/phasebar/commits/main)
 
 </div>
 
@@ -62,7 +62,7 @@ Press the chevron on the row to open the phase list. Only the active phase lists
 
 - Each step shows the agent working on it as `model · tool`, for example `haiku 5.5 · Grep`.
 - `↻N` marks a step that has run N attempts.
-- A blue `+` marks a step a plan revision added; a step it dropped leaves the list, the bar and the count.
+- A blue `+` marks a step a plan revision added; a step it dropped leaves the list, the bar and the count, with its finished agents and background tasks.
 - Helper agents and background tasks that are not bound to a step are listed under the phases, one row each (a task's detail is `shell` or `monitor`, not a model and tool).
 - Marks: a green check for done, a blue dot for running, an empty ring for pending, a red `!` for an error and a gray square for stopped, so a stopped row never reads as one still waiting to start. A stopped row keeps the time it ran.
 

@@ -357,7 +357,7 @@ function sharesTitle(task: Task, plan: ParsedPlan): boolean {
 // Revision: phases and order come from the new plan. A new step whose normalized title matches an
 // old one (each old step used at most once, first come first served) keeps that old step whole,
 // including its id. Unmatched new steps get fresh ids; unmatched old steps are dropped, done ones too: the bar, the list and
-// the count show the current plan only. The finished agents of a dropped done step go with it.
+// the count show the current plan only. The finished agents and background tasks of a dropped step go with it, whatever state it was in; running ones stay, unbound.
 function revise(task: Task, agents: AgentRow[], plan: ParsedPlan, at: number): { task: Task; agents: AgentRow[] } {
   const pool = allSteps(task)
   const used = new Set(pool.map(step => step.id))
@@ -388,8 +388,7 @@ function revise(task: Task, agents: AgentRow[], plan: ParsedPlan, at: number): {
   const next: Task = { ...task, phases }
   if (added > 0) next.addedBadge = { count: added, at }
   else delete next.addedBadge
-  const goneDone = new Set(pool.filter(step => step.status === 'done' && !kept.has(step.id)).map(step => step.id))
-  const nextAgents = agents.filter(agent => agent.status === 'running' || agent.stepId === undefined || !goneDone.has(agent.stepId)).map(agent => {
+  const nextAgents = agents.filter(agent => agent.status === 'running' || agent.stepId === undefined || kept.has(agent.stepId)).map(agent => {
     if (agent.stepId === undefined || kept.has(agent.stepId)) return agent
     const { stepId: _dropped, ...rest } = agent
     void _dropped
